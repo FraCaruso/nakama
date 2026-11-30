@@ -65,7 +65,7 @@ Accettati per la v0.1 (da motivare nella PR):
 ## Da fare — prossima sessione
 
 1. **Verificare la CI al primo push** (non è stato possibile compilare Swift fuori da macOS):
-   correggere eventuali errori di `swift build`/`swift test` e di `build-app.sh` su `macos-14`.
+   correggere eventuali errori di `swift build`/`swift test` e di `build-app.sh` su `macos-latest`.
 2. Provare l'app sul Mac di Francesco con Wi-Fi + iPhone USB + Ethernet: linee rilevate, grafici,
    failover staccando il Wi-Fi, speed test.
 3. **Audit completo** con la skill `security-audit` (modalità completa) → report in

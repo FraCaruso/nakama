@@ -42,7 +42,7 @@ jobs:
         run: cargo test --locked --manifest-path core/Cargo.toml
 
   test:
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Test del motore su macOS
@@ -52,7 +52,7 @@ jobs:
 
   anteprima:
     needs: [audit-basic, test-linux, test]
-    runs-on: macos-14
+    runs-on: macos-latest
     permissions:
       contents: read
       pull-requests: write
