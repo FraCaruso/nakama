@@ -77,7 +77,11 @@ fn socks5_end_to_end() {
     assert_eq!(roundtrip(&mut c, b"ciao nakama"), b"ciao nakama");
     let mut total = 0;
     for _ in 0..50 {
-        total = engine.lines().iter().map(|l| l.rx.load(Ordering::Relaxed)).sum::<u64>();
+        total = engine
+            .lines()
+            .iter()
+            .map(|l| l.rx.load(Ordering::Relaxed))
+            .sum::<u64>();
         if total >= 11 {
             break;
         }
@@ -95,7 +99,11 @@ fn http_connect_end_to_end() {
     let port = echo_server();
     let mut c = TcpStream::connect(proxy_addr).unwrap();
     c.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-    write!(c, "CONNECT {ip}:{port} HTTP/1.1\r\nHost: {ip}:{port}\r\n\r\n").unwrap();
+    write!(
+        c,
+        "CONNECT {ip}:{port} HTTP/1.1\r\nHost: {ip}:{port}\r\n\r\n"
+    )
+    .unwrap();
     let mut head = [0u8; 39];
     c.read_exact(&mut head).unwrap();
     assert!(head.starts_with(b"HTTP/1.1 200"));
@@ -110,7 +118,8 @@ fn refuses_loopback_targets() {
     let (_engine, proxy_addr, _) = setup().expect("nessuna linea IPv4");
     let mut c = TcpStream::connect(proxy_addr).unwrap();
     c.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-    c.write_all(&[5, 1, 0, 5, 1, 0, 1, 127, 0, 0, 1, 0x04, 0x39]).unwrap();
+    c.write_all(&[5, 1, 0, 5, 1, 0, 1, 127, 0, 0, 1, 0x04, 0x39])
+        .unwrap();
     let mut reply = [0u8; 12];
     c.read_exact(&mut reply).unwrap();
     assert_eq!(reply[3], proxy::SOCKS_NOT_ALLOWED);

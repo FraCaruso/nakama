@@ -4,6 +4,7 @@
 // API di controllo locale usata dall'app (solo 127.0.0.1):
 //   GET  /status                     stato completo in JSON
 //   GET  /health                     "ok"
+//   GET  /proxy.pac                  configurazione automatica del proxy per macOS
 //   POST /lines/<nome>/enable        riattiva una linea
 //   POST /lines/<nome>/disable       esclude una linea
 //   POST /mode/sticky | /mode/spread modalità di distribuzione
@@ -91,6 +92,12 @@ fn handle(engine: &Engine, info: &ControlInfo, mut s: TcpStream) -> io::Result<(
     let path = req.target.split('?').next().unwrap_or("");
     match (req.method.as_str(), path) {
         ("GET", "/health") => respond(&mut s, "200 OK", "text/plain", "ok\n"),
+        ("GET", "/proxy.pac") => respond(
+            &mut s,
+            "200 OK",
+            "application/x-ns-proxy-autoconfig",
+            &pac(&info.proxy_addr),
+        ),
         ("GET", "/status") => {
             let body = status_json(engine, info);
             respond(&mut s, "200 OK", "application/json", &body)
@@ -131,6 +138,24 @@ fn handle(engine: &Engine, info: &ControlInfo, mut s: TcpStream) -> io::Result<(
             "metodo non consentito\n",
         ),
     }
+}
+
+/// File PAC: tutto passa dal proxy locale, ma con ripiego DIRECT. Se nakama non è in
+/// esecuzione, il sistema torna da solo alla connessione diretta (niente rete bloccata).
+pub fn pac(proxy_addr: &str) -> String {
+    format!(
+        concat!(
+            "function FindProxyForURL(url, host) {{\n",
+            "  if (isPlainHostName(host) || host == \"localhost\" || shExpMatch(host, \"*.local\") ||\n",
+            "      shExpMatch(host, \"127.*\") || shExpMatch(host, \"10.*\") || shExpMatch(host, \"192.168.*\") ||\n",
+            "      shExpMatch(host, \"169.254.*\") || host == \"::1\") {{\n",
+            "    return \"DIRECT\";\n",
+            "  }}\n",
+            "  return \"PROXY {}; DIRECT\";\n",
+            "}}\n"
+        ),
+        proxy_addr
+    )
 }
 
 fn series(v: &std::collections::VecDeque<f64>) -> String {
@@ -222,6 +247,13 @@ mod tests {
         assert!(!host_allowed("127.0.0.1:1082", 1081));
         assert!(!host_allowed("evil.example:1081", 1081));
         assert!(!host_allowed("127.0.0.1", 1081));
+    }
+
+    #[test]
+    fn pac_has_direct_fallback() {
+        let p = pac("127.0.0.1:1080");
+        assert!(p.contains("return \"PROXY 127.0.0.1:1080; DIRECT\";"));
+        assert!(p.contains("isPlainHostName(host)"));
     }
 
     #[test]
