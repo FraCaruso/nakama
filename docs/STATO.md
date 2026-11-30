@@ -64,14 +64,15 @@ Accettati per la v0.1 (da motivare nella PR):
 
 ## Da fare — prossima sessione
 
-1. **Verificare la CI al primo push** (non è stato possibile compilare Swift fuori da macOS):
-   correggere eventuali errori di `swift build`/`swift test` e di `build-app.sh` su `macos-latest`.
+1. ~~Verificare la CI al primo push~~ — fatto: tutti i job verdi su `macos-latest` (build Swift,
+   XCTest, DMG da ~1,1 MB). PR: https://github.com/FraCaruso/nakama/pull/1
 2. Provare l'app sul Mac di Francesco con Wi-Fi + iPhone USB + Ethernet: linee rilevate, grafici,
    failover staccando il Wi-Fi, speed test.
 3. **Audit completo** con la skill `security-audit` (modalità completa) → report in
    `audits/2026-11-30-fondamenta/` → riepilogo nella PR → togliere la PR dalla bozza.
-4. Francesco: protezione di `main` + check obbligatori, tag `v0.0.0`, secret `WATCH_TOKEN`
-   (istruzioni nella PR #1).
+4. Francesco: protezione di `main` (check obbligatori `test`, `test-linux`, `audit-basic`,
+   `audit-completo`), tag `v0.0.0` sul commit iniziale `7b157c3` (così la prima release è
+   `v0.1.0` e non `v1.0.0`; dalla sessione cloud il push dei tag è bloccato), secret `WATCH_TOKEN`.
 5. Merge → prima release `v0.1.0` con DMG.
 
 ## Backlog
