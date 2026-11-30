@@ -6,6 +6,10 @@ USB, Ethernet/router 4G-5G) tramite un proxy locale: ogni connessione va sulla l
 con failover automatico. Gratis per uso non commerciale, nessun server, nessuna telemetria.
 Titolare: Francesco Caruso (GitHub `FraCaruso`). Scrivi sempre in italiano.
 
+## Riprendere il lavoro
+Prima di tutto leggi `docs/STATO.md`: decisioni prese, cosa è fatto, cosa manca, backlog.
+A fine sessione aggiornalo (sezioni "Fatto", "Da fare", data).
+
 ## Stack
 - `core/` — motore in Rust, **zero dipendenze esterne**. `unsafe` solo in `src/sys.rs`.
   Moduli: `interfaces` (linee), `engine` (salute, pesi, scelta, statistiche), `proxy`
