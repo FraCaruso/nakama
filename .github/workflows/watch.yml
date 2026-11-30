@@ -1,0 +1,71 @@
+# Ogni lunedì cerca dove sta girando il codice di nakama e aggiorna una issue di rapporto:
+#  - fork della repo (con data dell'ultimo push e numero di stelle)
+#  - repository pubbliche che contengono il marker d'origine o le righe "Required Notice"
+#  - download delle release
+# La ricerca nel codice di GitHub richiede un token personale: crea il secret WATCH_TOKEN
+# (fine-grained, sola lettura, "Public repositories"). Senza, il rapporto include solo fork e download.
+name: watch
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      SEARCH_TOKEN: ${{ secrets.WATCH_TOKEN }}
+      REPO: ${{ github.repository }}
+      MARKER: "nakama-origin:FraCaruso/nakama:b87f53873e1d"
+    steps:
+      - name: Prepara il rapporto
+        run: |
+          set -euo pipefail
+          out=report.md
+          {
+            echo "Rapporto automatico del $(date -u +%Y-%m-%d). Aggiornato ogni lunedì da \`watch.yml\`."
+            echo
+            echo "## Fork"
+            echo
+            echo "| Fork | Ultimo push | Stelle |"
+            echo "|---|---|---|"
+            gh api --paginate "repos/$REPO/forks?per_page=100" \
+              --jq '.[] | "| [\(.full_name)](\(.html_url)) | \(.pushed_at) | \(.stargazers_count) |"' || echo "| (errore nel recupero) | | |"
+            echo
+            echo "## Download delle release"
+            echo
+            gh api "repos/$REPO/releases?per_page=20" \
+              --jq '.[] | "- \(.tag_name): " + ([.assets[] | "\(.name) \(.download_count)"] | join(", "))' || true
+            echo
+            echo "## Codice trovato altrove (marker e Required Notice)"
+            echo
+            if [ -n "${SEARCH_TOKEN:-}" ]; then
+              for q in "\"$MARKER\"" "\"Required Notice: Copyright (c) 2026 Francesco Caruso\""; do
+                echo "Ricerca: \`$q\`"
+                echo
+                GH_TOKEN="$SEARCH_TOKEN" gh api -X GET search/code -f q="$q" -f per_page=100 \
+                  --jq '.items[] | select(.repository.full_name != env.REPO) | "- [\(.repository.full_name)](\(.html_url)) — \(.path)"' \
+                  | sort -u || echo "- (errore o limite di ricerca)"
+                echo
+              done
+            else
+              echo "Secret \`WATCH_TOKEN\` non configurato: ricerca nel codice saltata."
+            fi
+          } > "$out"
+          cat "$out"
+      - name: Aggiorna la issue di rapporto
+        run: |
+          set -euo pipefail
+          title="Rapporto: dove gira il codice di nakama"
+          num=$(gh issue list -R "$REPO" --state open --search "in:title \"$title\"" --json number --jq '.[0].number // empty')
+          if [ -n "$num" ]; then
+            gh issue edit "$num" -R "$REPO" --body-file report.md
+          else
+            gh issue create -R "$REPO" --title "$title" --body-file report.md
+          fi

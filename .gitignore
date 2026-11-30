@@ -1,0 +1,16 @@
+# build Rust
+core/target/
+# build Swift
+app/.build/
+app/.swiftpm/
+*.xcodeproj/xcuserdata/
+# pacchetti generati
+dist/
+# segreti locali
+.env
+.env.*
+.dev.vars
+*.p12
+*.mobileprovision
+# macOS
+.DS_Store
