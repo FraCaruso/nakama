@@ -1,0 +1,19 @@
+{
+  "branches": ["main"],
+  "tagFormat": "v${version}",
+  "plugins": [
+    ["@semantic-release/commit-analyzer", { "preset": "conventionalcommits" }],
+    ["@semantic-release/release-notes-generator", { "preset": "conventionalcommits" }],
+    ["@semantic-release/exec", {
+      "prepareCmd": "./scripts/build-app.sh ${nextRelease.version}"
+    }],
+    ["@semantic-release/github", {
+      "assets": [
+        { "path": "dist/Nakama-*.dmg", "label": "nakama per macOS (DMG)" },
+        { "path": "dist/Nakama-*.dmg.sha256", "label": "SHA-256 del DMG" }
+      ],
+      "successComment": false,
+      "failComment": false
+    }]
+  ]
+}
