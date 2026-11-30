@@ -10,7 +10,7 @@
 set -euo pipefail
 
 VERSION="${1:-0.0.0-dev}"
-BUILD="${2:-1}"
+BUILD="${2:-${GITHUB_RUN_NUMBER:-1}}"
 SHORT="${VERSION%%-*}"            # CFBundleShortVersionString accetta solo X.Y.Z
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DIST="$ROOT/dist"

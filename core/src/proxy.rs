@@ -351,7 +351,7 @@ pub fn parse_authority(s: &str, default_port: u16) -> Option<Target> {
     }
 }
 
-/// Converte una richiesta "assoluta" del proxy (`GET http://host/percorso`) in una richiesta
+/// Converte una richiesta "assoluta" del proxy (`GET http://<host>/percorso`) in una richiesta
 /// normale per il server, eliminando le intestazioni riservate al proxy.
 pub fn rewrite_plain(req: &HttpRequest) -> io::Result<(Target, Vec<u8>)> {
     let rest = req

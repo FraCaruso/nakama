@@ -1,0 +1,88 @@
+# Ad ogni push su un branch diverso da main:
+#   audit-basic → test (macOS + Linux) → anteprima (DMG come artefatto) → commento sulla PR
+name: preview
+
+on:
+  push:
+    branches-ignore: [main, cla-firme]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: preview-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  audit-basic:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Scansione segreti (gitleaks)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Formattazione Rust
+        run: cargo fmt --manifest-path core/Cargo.toml --check
+      - name: Lint Rust (clippy)
+        run: cargo clippy --locked --manifest-path core/Cargo.toml --all-targets -- -D warnings
+      - name: Marker e intestazioni di licenza
+        run: ./scripts/check-markers.sh
+
+  test-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test del motore (incluse prove con socket veri)
+        env:
+          NAKAMA_E2E: "1"
+        run: cargo test --locked --manifest-path core/Cargo.toml
+
+  test:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test del motore su macOS
+        run: cargo test --locked --manifest-path core/Cargo.toml
+      - name: Test dell'app
+        run: swift test --package-path app
+
+  anteprima:
+    needs: [audit-basic, test-linux, test]
+    runs-on: macos-14
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Nome versione di anteprima
+        id: v
+        run: |
+          branch="${GITHUB_REF_NAME//[^a-zA-Z0-9-]/-}"
+          echo "version=0.0.0-${branch}-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          echo "name=nakama-${branch}-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+      - name: Costruisci app e DMG
+        run: ./scripts/build-app.sh "${{ steps.v.outputs.version }}" "${{ github.run_number }}"
+      - name: Carica l'anteprima
+        id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.v.outputs.name }}
+          path: |
+            dist/*.dmg
+            dist/*.sha256
+          retention-days: 14
+      - name: Commenta la PR con il link all'anteprima
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          pr=$(gh pr list --head "$GITHUB_REF_NAME" --state open --json number --jq '.[0].number // empty')
+          [ -z "$pr" ] && { echo "Nessuna PR aperta per questo branch."; exit 0; }
+          body="**Anteprima pronta** — versione \`${{ steps.v.outputs.version }}\`
+
+          Scarica il DMG: ${{ steps.upload.outputs.artifact-url }}
+          (artefatto \`${{ steps.v.outputs.name }}\`, conservato 14 giorni)"
+          gh pr comment "$pr" --edit-last --body "$body" || gh pr comment "$pr" --body "$body"

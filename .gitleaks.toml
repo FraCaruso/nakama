@@ -1,0 +1,6 @@
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Skill di terze parti copiate in .claude/skills: documentazione con esempi di segreti finti"
+paths = ['''^\.claude/skills/(security-audit|ui-ux-pro-max)/''']

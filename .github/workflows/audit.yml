@@ -1,0 +1,40 @@
+# Audit completo: check obbligatorio su ogni PR verso main.
+name: audit
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  audit-completo:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Segreti in tutta la storia (gitleaks)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Vulnerabilità note nelle dipendenze Rust (cargo audit)
+        run: |
+          cargo install cargo-audit --locked --quiet
+          cd core && cargo audit --deny warnings
+      - name: Nessuna dipendenza esterna non dichiarata
+        run: |
+          n=$(grep -c '^\[\[package\]\]' core/Cargo.lock)
+          if [ "$n" -ne 1 ]; then
+            echo "Il motore ha $((n-1)) dipendenze esterne: vanno motivate nella PR e approvate."
+            exit 1
+          fi
+      - name: Analisi statica (Semgrep)
+        run: |
+          python3 -m pip install --quiet semgrep
+          semgrep scan --config p/default --error --metrics off --exclude .claude --exclude audits
+      - name: Marker d'origine e intestazioni di licenza
+        run: ./scripts/check-markers.sh
+      - name: Nessuna telemetria
+        run: ./scripts/check-no-telemetry.sh
