@@ -155,6 +155,12 @@ extern "C" {
     fn if_nametoindex(name: *const c_char) -> c_uint;
 }
 
+// Le costanti di offset sopra devono corrispondere alle strutture C.
+const _: () = assert!(std::mem::size_of::<sockaddr_in>() == 16);
+const _: () = assert!(std::mem::size_of::<sockaddr_in6>() == 28);
+const _: () = assert!(std::mem::offset_of!(sockaddr_in, sin_addr) == SIN_ADDR_OFFSET);
+const _: () = assert!(std::mem::offset_of!(sockaddr_in6, sin6_addr) == SIN6_ADDR_OFFSET);
+
 /// Un indirizzo letto da getifaddrs.
 #[derive(Debug, Clone)]
 pub struct RawAddr {
@@ -164,24 +170,78 @@ pub struct RawAddr {
     pub netmask: Option<IpAddr>,
 }
 
+/// Byte leggibili in modo sicuro dalla struttura puntata (su macOS lo dice `sa_len`, che per le
+/// maschere di rete restituite da getifaddrs può essere più corto della struttura completa).
+#[cfg(target_os = "macos")]
+fn sockaddr_len(sa: *const sockaddr, full: usize) -> usize {
+    // SAFETY: sa_len è il primo byte di ogni sockaddr BSD; il chiamante garantisce sa non nullo.
+    (unsafe { (*sa).sa_len } as usize).min(full)
+}
+
+#[cfg(target_os = "linux")]
+fn sockaddr_len(_sa: *const sockaddr, full: usize) -> usize {
+    full
+}
+
+/// Copia fino a N byte dell'indirizzo che inizia a `offset`, completando con zeri ciò che manca.
+fn read_addr_bytes<const N: usize>(sa: *const sockaddr, offset: usize, full: usize) -> [u8; N] {
+    let avail = sockaddr_len(sa, full).saturating_sub(offset).min(N);
+    let mut out = [0u8; N];
+    // SAFETY: leggiamo solo `avail` byte, entro la lunghezza dichiarata della struttura.
+    unsafe {
+        std::ptr::copy_nonoverlapping((sa as *const u8).add(offset), out.as_mut_ptr(), avail);
+    }
+    out
+}
+
+const SIN_ADDR_OFFSET: usize = 4;
+const SIN6_ADDR_OFFSET: usize = 8;
+
 fn read_sockaddr(sa: *const sockaddr) -> Option<IpAddr> {
     if sa.is_null() {
         return None;
     }
-    // SAFETY: getifaddrs restituisce puntatori validi fino a freeifaddrs; leggiamo la famiglia
-    // e poi reinterpretiamo il puntatore con la struttura corrispondente.
-    unsafe {
-        let family = (*sa).sa_family as c_int;
-        if family == AF_INET {
-            let sin = &*(sa as *const sockaddr_in);
-            Some(IpAddr::V4(Ipv4Addr::from(sin.sin_addr)))
-        } else if family == AF_INET6 {
-            let sin6 = &*(sa as *const sockaddr_in6);
-            Some(IpAddr::V6(Ipv6Addr::from(sin6.sin6_addr)))
-        } else {
-            None
+    // SAFETY: getifaddrs restituisce puntatori validi fino a freeifaddrs; leggiamo la famiglia,
+    // poi solo i byte dell'indirizzo entro la lunghezza dichiarata.
+    let family = unsafe { (*sa).sa_family } as c_int;
+    if family == AF_INET {
+        if sockaddr_len(sa, 16) < SIN_ADDR_OFFSET + 4 {
+            return None;
         }
+        Some(IpAddr::V4(Ipv4Addr::from(read_addr_bytes::<4>(
+            sa,
+            SIN_ADDR_OFFSET,
+            16,
+        ))))
+    } else if family == AF_INET6 {
+        if sockaddr_len(sa, 28) < SIN6_ADDR_OFFSET + 16 {
+            return None;
+        }
+        Some(IpAddr::V6(Ipv6Addr::from(read_addr_bytes::<16>(
+            sa,
+            SIN6_ADDR_OFFSET,
+            28,
+        ))))
+    } else {
+        None
     }
+}
+
+/// Maschera IPv4: su macOS può avere famiglia 0 e lunghezza ridotta; i byte mancanti valgono 0.
+fn read_netmask_v4(sa: *const sockaddr) -> Option<Ipv4Addr> {
+    if sa.is_null() {
+        return None;
+    }
+    // SAFETY: come sopra; leggiamo al massimo la lunghezza dichiarata.
+    let family = unsafe { (*sa).sa_family } as c_int;
+    if family != AF_INET && !(cfg!(target_os = "macos") && family == 0) {
+        return None;
+    }
+    Some(Ipv4Addr::from(read_addr_bytes::<4>(
+        sa,
+        SIN_ADDR_OFFSET,
+        16,
+    )))
 }
 
 /// Elenca tutti gli indirizzi IP delle interfacce del sistema.
@@ -202,11 +262,15 @@ pub fn interface_addresses() -> io::Result<Vec<RawAddr>> {
                 let name = unsafe { CStr::from_ptr(ifa.ifa_name) }
                     .to_string_lossy()
                     .into_owned();
+                let netmask = match addr {
+                    IpAddr::V4(_) => read_netmask_v4(ifa.ifa_netmask).map(IpAddr::V4),
+                    IpAddr::V6(_) => None,
+                };
                 out.push(RawAddr {
                     name,
                     flags: ifa.ifa_flags,
                     addr,
-                    netmask: read_sockaddr(ifa.ifa_netmask),
+                    netmask,
                 });
             }
         }

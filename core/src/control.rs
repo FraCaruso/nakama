@@ -20,7 +20,7 @@ use crate::json::{esc, num, opt_num};
 use crate::{ORIGIN_MARK, VERSION};
 use std::io::{self, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
@@ -30,15 +30,27 @@ pub struct ControlInfo {
     pub control_port: u16,
 }
 
+/// Richieste di controllo contemporanee al massimo (l'app ne usa una al secondo).
+const MAX_CONTROL: usize = 32;
+static CONTROL_OPEN: AtomicUsize = AtomicUsize::new(0);
+
 pub fn serve(engine: Arc<Engine>, listener: TcpListener, info: Arc<ControlInfo>) {
     for stream in listener.incoming().flatten() {
+        if CONTROL_OPEN.fetch_add(1, Ordering::Relaxed) >= MAX_CONTROL {
+            CONTROL_OPEN.fetch_sub(1, Ordering::Relaxed);
+            continue;
+        }
         let engine = engine.clone();
         let info = info.clone();
-        let _ = thread::Builder::new()
+        let spawned = thread::Builder::new()
             .stack_size(256 * 1024)
             .spawn(move || {
                 let _ = handle(&engine, &info, stream);
+                CONTROL_OPEN.fetch_sub(1, Ordering::Relaxed);
             });
+        if spawned.is_err() {
+            CONTROL_OPEN.fetch_sub(1, Ordering::Relaxed);
+        }
     }
 }
 

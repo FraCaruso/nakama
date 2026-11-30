@@ -15,7 +15,7 @@ use std::time::Duration;
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_HEAD: usize = 16 * 1024;
-const MAX_CONNECTIONS: usize = 4096;
+const MAX_CONNECTIONS: usize = 2048;
 const BUF: usize = 64 * 1024;
 
 static OPEN: AtomicUsize = AtomicUsize::new(0);
@@ -284,6 +284,11 @@ fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
 
 pub fn parse_request(head: &[u8]) -> io::Result<HttpRequest> {
     let text = std::str::from_utf8(head).map_err(|_| invalid("intestazione non UTF-8"))?;
+    // CR o LF isolati e byte nulli non sono ammessi: evitano intestazioni "nascoste".
+    let body = text.strip_suffix("\r\n\r\n").unwrap_or(text);
+    if body.split("\r\n").any(|l| l.contains(['\r', '\n', '\0'])) {
+        return Err(invalid("caratteri di controllo nell'intestazione"));
+    }
     let mut lines = text.split("\r\n");
     let first = lines.next().ok_or_else(|| invalid("richiesta vuota"))?;
     let mut parts = first.split(' ');
@@ -660,6 +665,8 @@ mod tests {
         assert!(parse_request(b"GARBAGE\r\n\r\n").is_err());
         assert!(parse_request(b"GET / FTP/1.0\r\n\r\n").is_err());
         assert!(parse_request(b"GET / HTTP/1.1\r\nBad Header\r\n\r\n").is_err());
+        assert!(parse_request(b"GET http://a/ HTTP/1.1\r\nX: a\nInjected: 1\r\n\r\n").is_err());
+        assert!(parse_request(b"GET http://a/\0 HTTP/1.1\r\n\r\n").is_err());
     }
 
     #[test]
