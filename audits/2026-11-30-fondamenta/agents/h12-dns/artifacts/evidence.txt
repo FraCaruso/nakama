@@ -1,0 +1,20 @@
+## Controllo locale h12-dns (sandbox, nessuna rete esterna)
+Comando:
+sandbox.sh <scratch> bash -c 'cd <scratch>/core && cargo test --offline --locked --lib -- --nocapture h12_ blocks_local_destinations skips_down_and_disabled_lines local_destination_uses_its_line'
+Input: copia di core/ con i due test di harness.txt aggiunti a mod tests di src/engine.rs; ambiente vuoto.
+Output minimo:
+   Compiling nakama v0.0.0 (/root/security-audit-skill/nakama/run-1/agents/h12-dns/scratch/core)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.65s
+     Running unittests src/lib.rs (/root/security-audit-skill/nakama/run-1/agents/h12-dns/scratch/target/debug/deps/nakama-952bca6c02a5106e)
+
+running 5 tests
+H12 pin: ["b"]
+H12 disabled-subnet: ["b", "c"]
+test engine::tests::h12_resolver_address_in_enabled_line_subnet_pins_that_line ... ok
+test engine::tests::skips_down_and_disabled_lines ... ok
+test engine::tests::local_destination_uses_its_line ... ok
+test engine::tests::h12_address_in_disabled_line_subnet_never_selects_disabled_line ... ok
+test proxy::tests::blocks_local_destinations ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 24 filtered out; finished in 0.00s
+

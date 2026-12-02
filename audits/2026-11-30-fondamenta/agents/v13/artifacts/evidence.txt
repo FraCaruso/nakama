@@ -1,0 +1,24 @@
+# v13 — evidenza locale (solo metà "proxy" del candidato; la metà "browser" non è osservabile qui)
+Commit 673965e. Comandi (entrambi dentro sandbox.sh, senza rete esterna):
+  sandbox.sh <scratch> bash -c 'cd /home/user/nakama/core && cargo build --offline --locked'
+  NAKAMA_INCLUDE=lo sandbox.sh <scratch> python3 <scratch>/t.py <scratch>/target/debug/nakama
+t.py: fixture fittizia in ascolto solo su 10.99.0.1:18090; motore "nakama run --listen 127.0.0.1:21080 --control 127.0.0.1:21081";
+poi GET /proxy.pac sull'API di controllo, GET http://10.99.0.1:18090/x attraverso il proxy, GET http://127.0.0.1:18090/x come controllo.
+
+## Output
+PAC servito:
+function FindProxyForURL(url, host) {
+  if (isPlainHostName(host) || host == "localhost" || shExpMatch(host, "*.local") ||
+      shExpMatch(host, "127.*") || shExpMatch(host, "10.*") || shExpMatch(host, "192.168.*") ||
+      shExpMatch(host, "169.254.*") || host == "::1") {
+    return "DIRECT";
+  }
+  return "PROXY 127.0.0.1:21080; DIRECT";
+}
+GET via proxy (dest privata 10.99.0.1): b'HTTP/1.0 200 OK\r\n\r\nDISPOSITIVO-FITTIZIO visto: GET /x HTTP/1.1 | Host: 10.99.0.1:18090\n'
+GET via proxy (dest loopback, controllo): b'HTTP/1.1 403 Forbidden ...'
+
+## Limiti
+- Nessun DNS nella sandbox e /etc/hosts in sola lettura: il caso "nome con un punto che risolve a un indirizzo privato" è stabilito
+  solo da sorgente (proxy.rs:46 to_socket_addrs, poi filtro proxy.rs:63 che non esclude le reti private).
+- Nessun browser/macOS: non osservato se Chrome/Firefox applicano i controlli sulla rete locale alle richieste inoltrate a un proxy.

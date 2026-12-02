@@ -1,0 +1,132 @@
+import socket, subprocess, threading, time, os, sys, ipaddress
+S = os.path.dirname(os.path.abspath(__file__))
+ENG = S + "/target/debug/nakama"
+def P(*a): print(*a, flush=True)
+ENV = {"NAKAMA_INCLUDE": "lo", "PATH": os.environ.get("PATH", "")}
+
+def svc(family, bind, port, tag):
+    try: ls = socket.socket(family)
+    except OSError as e:
+        P("fixture %s non disponibile: %r" % (tag, e)); return
+    ls = ls; ls.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    ls.bind((bind, port)); ls.listen(16)
+    def loop():
+        while True:
+            c, peer = ls.accept()
+            try: c.sendall(("%s local=%s peer=%s\n" % (tag, c.getsockname()[:2], peer[:2])).encode())
+            except Exception: pass
+            c.close()
+    threading.Thread(target=loop, daemon=True).start()
+# "dispositivo della rete privata": ascolta SOLO su 10.99.0.1
+svc(socket.AF_INET, "10.99.0.1", 18090, "DISPOSITIVO-PRIVATO")
+# servizio locale su tutte le interfacce, v4+v6
+svc(socket.AF_INET6, "::", 18094, "SERVIZIO-WILDCARD-V6"); svc(socket.AF_INET, "0.0.0.0", 18091, "SERVIZIO-WILDCARD")
+# servizio solo loopback v4 e v6
+svc(socket.AF_INET, "127.0.0.1", 18092, "SOLO-LOOPBACK-V4")
+svc(socket.AF_INET6, "::1", 18093, "SOLO-LOOPBACK-V6")
+
+def recv_all(s, t=1.5):
+    s.settimeout(t); out = b""
+    try:
+        while True:
+            d = s.recv(4096)
+            if not d: break
+            out += d
+    except Exception: pass
+    return out
+def px(addr, src=None, fam=socket.AF_INET):
+    s = socket.socket(fam); s.settimeout(6)
+    if src: s.bind((src, 0))
+    s.connect(addr); return s
+def connect_req(addr, tgt, src=None, fam=socket.AF_INET):
+    s = px(addr, src, fam); me = s.getsockname()[:2]
+    s.sendall(("CONNECT %s HTTP/1.1\r\nHost: x\r\n\r\n" % tgt).encode())
+    r = recv_all(s); s.close(); return me, r
+def socks(addr, atyp_body, port, src=None):
+    s = px(addr, src); s.sendall(b"\x05\x01\x00"); s.recv(2)
+    s.sendall(b"\x05\x01\x00" + atyp_body + port.to_bytes(2, "big"))
+    r = recv_all(s); s.close(); return r
+def run_once(args):
+    p = subprocess.run([ENG, "run"] + args, env=ENV, stderr=subprocess.PIPE, stdout=subprocess.PIPE, timeout=5)
+    return p.returncode, p.stderr.decode().strip()
+def http_get(addr, path, host):
+    s = socket.create_connection(addr); s.sendall(("GET %s HTTP/1.1\r\nHost: %s\r\n\r\n" % (path, host)).encode())
+    r = recv_all(s); s.close(); return r
+
+P("== L1. avvio senza --allow-lan su indirizzo non loopback")
+P(run_once(["--listen", "0.0.0.0:21080", "--control", "127.0.0.1:21081"]))
+P("== L2. API di controllo su indirizzo non loopback (con --allow-lan)")
+P(run_once(["--listen", "127.0.0.1:21080", "--control", "10.99.0.1:21081", "--allow-lan"]))
+
+P("== L3. --listen 0.0.0.0:21080 --allow-lan ; client con indirizzo sorgente NON loopback (10.99.0.1)")
+eng = subprocess.Popen([ENG, "run", "--listen", "0.0.0.0:21080", "--control", "127.0.0.1:21081", "--allow-lan"], env=ENV, stderr=subprocess.PIPE)
+time.sleep(1.0)
+try:
+    A = ("10.99.0.1", 21080)
+    for tgt in ["10.99.0.1:18090", "10.99.0.1:18091", "127.0.0.1:21081", "10.99.0.1:21081"]:
+        me, r = connect_req(A, tgt, src="10.99.0.1")
+        P("peer=%s CONNECT %-18s -> %r" % (me, tgt, r[:110]))
+    r = socks(A, b"\x01" + socket.inet_aton("10.99.0.1"), 18090, src="10.99.0.1")
+    P("peer 10.99.0.1 SOCKS5 ATYP1 10.99.0.1:18090 -> %r" % r[:90])
+    s = px(A, "10.99.0.1"); s.sendall(b"GET http://10.99.0.1:18090/ HTTP/1.1\r\nHost: 10.99.0.1:18090\r\n\r\n"); P("peer 10.99.0.1 GET http://10.99.0.1:18090/ -> %r" % recv_all(s)[:90]); s.close()
+    pac = http_get(("127.0.0.1", 21081), "/proxy.pac", "127.0.0.1:21081")
+    P("PAC servito: %r" % pac.split(b"\r\n\r\n",1)[1][-60:])
+finally:
+    eng.kill(); eng.wait(); P("stderr motore:", eng.stderr.read().decode().strip()[:200])
+
+P("== L4. --listen [::]:21090 --allow-lan ; client IPv4 da 10.99.0.1 e IPv6 da ::1")
+eng = subprocess.Popen([ENG, "run", "--listen", "[::]:21090", "--control", "127.0.0.1:21091", "--allow-lan"], env=ENV, stderr=subprocess.PIPE)
+time.sleep(1.0)
+try:
+    time.sleep(0.2); P("motore vivo:", eng.poll() is None)
+    if eng.poll() is None:
+        me, r = connect_req(("10.99.0.1", 21090), "10.99.0.1:18090", src="10.99.0.1")
+        P("peer=%s (IPv4 su listener [::]) CONNECT 10.99.0.1:18090 -> %r" % (me, r[:110]))
+    else: P("non verificabile qui: la sandbox non ha IPv6")
+finally:
+    eng.kill(); eng.wait(); P("stderr motore:", eng.stderr.read().decode().strip()[:200])
+
+P("== M. filtro delle destinazioni: forme equivalenti/speciali (motore su 127.0.0.1:21100, linea di prova lo)")
+eng = subprocess.Popen([ENG, "run", "--listen", "127.0.0.1:21100", "--control", "127.0.0.1:21101"], env=ENV, stderr=subprocess.PIPE)
+time.sleep(1.0)
+CODES = {0:"OK", 1:"errore generico (filtro superato, connect fallita)", 2:"NON CONSENTITO (filtro)", 3:"rete irraggiungibile (filtro superato)", 4:"host irraggiungibile (filtro superato)", 5:"rifiutata (filtro superato)"}
+try:
+    A = ("127.0.0.1", 21100)
+    st = http_get(("127.0.0.1", 21101), "/status", "127.0.0.1:21101").split(b"\r\n\r\n",1)[1]
+    import re
+    P("linee:", re.findall(rb'"name":"[^"]*","label":"[^"]*","kind":"[^"]*","ipv4":[^,]*,"ipv6":[^,]*', st))
+    v6 = ["::127.0.0.1", "::7f00:1", "64:ff9b::7f00:1", "::ffff:0:7f00:1", "2002:7f00:1::1", "fe80::1", "fc00::1",
+          "::ffff:127.0.0.1", "::ffff:0.0.0.0", "::ffff:10.99.0.1", "::", "::1", "ff02::1", "::0.0.0.1"]
+    for port in (18091, 18093):
+        for a in v6:
+            r = socks(A, b"\x04" + ipaddress.IPv6Address(a).packed, port)
+            P("SOCKS5 ATYP4 %-20s :%d -> %-55s %r" % (a, port, CODES.get(r[1] if len(r)>1 else -1, r[:4]), r[10:80]))
+    v4 = ["0.0.0.1", "0.1.2.3", "0.255.255.255", "127.255.255.254", "127.0.0.2", "255.255.255.255", "240.0.0.1", "169.254.1.1", "10.99.0.1", "10.99.0.255"]
+    for port in (18091, 18092):
+        for a in v4:
+            r = socks(A, b"\x01" + socket.inet_aton(a), port)
+            P("SOCKS5 ATYP1 %-20s :%d -> %-55s %r" % (a, port, CODES.get(r[1] if len(r)>1 else -1, r[:4]), r[10:80]))
+    names = [b"fe80::1%lo", b"::1%lo", b"::1%1", b"fe80::1%1", b"::127.0.0.1", b"0", b"0.1", b"0x0.0.0.1", b"127.0.0.1.", b"[::1]", b"10.99.1", b"::ffff:7f00:1%lo"]
+    for n in names:
+        r = socks(A, b"\x03" + bytes([len(n)]) + n, 18091)
+        P("SOCKS5 nome  %-20r :18091 -> %-55s %r" % (n, CODES.get(r[1] if len(r)>1 else -1, r[:4]), r[10:80]))
+    for tgt in ["[fe80::1%lo]:18091", "fe80::1%lo:18091", "[::127.0.0.1]:18093", "0.0.0.1:18092"]:
+        me, r = connect_req(A, tgt)
+        P("CONNECT %-22s -> %r" % (tgt, r[:40]))
+finally:
+    eng.kill(); eng.wait()
+
+P("== N. riferimento: connect() diretta dal kernel Linux (senza motore) verso le stesse forme")
+def mk(fam):
+    try: return socket.socket(fam)
+    except OSError as e: P("famiglia non disponibile:", e); return None
+for fam, a, port in [(socket.AF_INET6, "::127.0.0.1", 18093), (socket.AF_INET6, "64:ff9b::7f00:1", 18093), (socket.AF_INET6, "::ffff:127.0.0.1", 18092),
+                     (socket.AF_INET, "0.0.0.0", 18092), (socket.AF_INET, "0.0.0.1", 18092), (socket.AF_INET, "127.0.0.2", 18091), (socket.AF_INET6, "::", 18093)]:
+    s = mk(fam)
+    if s is None: continue
+    s.settimeout(2)
+    try:
+        s.connect((a, port)); P("connect %-18s:%d -> OK %r" % (a, port, recv_all(s)[:70]))
+    except Exception as e:
+        P("connect %-18s:%d -> %r" % (a, port, e))
+    s.close()

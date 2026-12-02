@@ -1,0 +1,3 @@
+v05: nessuna esecuzione di codice bersaglio; verifica solo da sorgente (commit 673965e).
+Percorsi riletti: app/Sources/Nakama/SystemProxy.swift:11,34,78; core/src/control.rs:157-170; core/src/interfaces.rs:5,73-96,108-110,202-252; core/src/engine.rs:345-388; core/src/sys.rs:389-407,465-476; README.md:56-61; SECURITY.md; docs/STATO.md.
+grep -i "vpn|utun|tunnel" su README.md SECURITY.md docs app/Sources core/src: solo interfaces.rs:5,75,284 e docs/STATO.md:87 (roadmap).

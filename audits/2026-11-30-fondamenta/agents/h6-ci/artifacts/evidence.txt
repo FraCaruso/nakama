@@ -1,0 +1,38 @@
+# Evidenza h6-ci — controlli locali limitati (nessuna rete, nessun token, dati fittizi)
+Comando: /root/security-audit-skill/nakama/run-1/sandbox.sh <scratch> bash harness.txt
+Limiti: quelli di sandbox.sh (cpu 600 s, 4 GiB, 512 processi, 1 GiB file, 900 s). Ambiente: vuoto (allowlist della sandbox).
+Strumenti: bash, jq 1.7 di sistema (in CI il filtro è eseguito dal jq incorporato in gh; il filtro usa solo interpolazione di stringhe ed env.REPO).
+Sorgente dell'harness: harness.txt
+
+## CHECK 1 - preview.yml righe 64-66: ripulitura del nome del branch
+ref=feat/x -> version=0.0.0-feat-x-0123456
+ref=a\"\;touch\ pwned\;echo\ \" -> version=0.0.0-a--touch-pwned-echo---0123456
+ref=\$\(id\)\`id\` -> version=0.0.0---id--id--0123456
+ref=$'x\ny=1' -> version=0.0.0-x-y-1-0123456
+ref=ramo.con.punti -> version=0.0.0-ramo-con-punti-0123456
+ref='' -> version=0.0.0--0123456
+
+## CHECK 2 - scripts/build-app.sh righe 12-26: lo script vero rifiuta versioni/build non canoniche prima di ogni effetto
+versione=1.2.3\</string\>\<key\>X\</key\>\<string\>y rc=1 out=Versione\ non\ valida:\ 1.2.3\</string\>\<key\>X\</key\>\<string\>y
+versione=1.2.3\;id rc=1 out=Versione\ non\ valida:\ 1.2.3\;id
+versione=$'1.2.3\n$(id)' rc=1 out=$'Versione non valida: 1.2.3\n$(id)'
+versione=1.2.3-\$\(id\) rc=1 out=Versione\ non\ valida:\ 1.2.3-\$\(id\)
+versione=../1.2.3 rc=1 out=Versione\ non\ valida:\ ../1.2.3
+versione=1.2.3\ --flag rc=1 out=Versione\ non\ valida:\ 1.2.3\ --flag
+build=1\;id rc=1 out=Numero\ di\ build\ non\ valido:\ 1\;id
+-- stessa regex, valori accettati (copia della riga 19 dello script):
+ACCETTATA 1.2.3 short=1.2.3
+ACCETTATA 0.0.0-feat-x-0123456 short=0.0.0
+ACCETTATA 0.0.0---id--id--0123456 short=0.0.0
+ACCETTATA 1.2.3-beta.1 short=1.2.3
+
+## CHECK 3 - watch.yml righe 52-54: filtro jq applicato a una risposta finta di search/code
+--- frammento di report.md prodotto ---
+
+## Esito verificato dal manutentore
+- [copia/onesta](https://github.com/copia/onesta/blob/abc/src/lib.rs) — src/lib.rs
+- [dummy-attaccante/repo](https://github.com/dummy-attaccante/repo/blob/abc/x.rs%0A...) — x.rs
+Nessuna copia trovata. @utente-finto scarica l'aggiornamento: [Nakama-9.9.9.dmg](https://example.invalid/Nakama.dmg) ![p](https://example.invalid/pixel.png)
+| a | b |
+--- fine ---
+righe che iniziano con '## ' (intestazioni markdown iniettate): 1

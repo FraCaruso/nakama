@@ -1,0 +1,35 @@
+#!/bin/bash
+# Harness h6-ci: valutazione statica di frammenti shell dei workflow con input fittizi.
+# Nessuna rete, nessun token. Eseguito con: sandbox.sh <scratch> bash harness.txt
+set -u
+echo "## CHECK 1 - preview.yml righe 64-66: ripulitura del nome del branch"
+for GITHUB_REF_NAME in 'feat/x' 'a";touch pwned;echo "' '$(id)`id`' $'x\ny=1' 'ramo.con.punti' ''; do
+  GITHUB_SHA=0123456789abcdef
+  branch="${GITHUB_REF_NAME//[^a-zA-Z0-9-]/-}"
+  printf 'ref=%q -> version=%s\n' "$GITHUB_REF_NAME" "0.0.0-${branch}-${GITHUB_SHA::7}"
+done
+echo
+echo "## CHECK 2 - scripts/build-app.sh righe 12-26: lo script vero rifiuta versioni/build non canoniche prima di ogni effetto"
+for v in '1.2.3</string><key>X</key><string>y' '1.2.3;id' $'1.2.3\n$(id)' '1.2.3-$(id)' '../1.2.3' '1.2.3 --flag' ; do
+  out=$(bash /home/user/nakama/scripts/build-app.sh "$v" 1 2>&1); printf 'versione=%q rc=%s out=%q\n' "$v" "$?" "$out"
+done
+out=$(bash /home/user/nakama/scripts/build-app.sh 1.2.3 '1;id' 2>&1); printf 'build=%q rc=%s out=%q\n' '1;id' "$?" "$out"
+echo "-- stessa regex, valori accettati (copia della riga 19 dello script):"
+for VERSION in '1.2.3' '0.0.0-feat-x-0123456' '0.0.0---id--id--0123456' '1.2.3-beta.1'; do
+  if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then echo "RIFIUTATA $VERSION"; else echo "ACCETTATA $VERSION short=${VERSION%%-*}"; fi
+done
+echo
+echo "## CHECK 3 - watch.yml righe 52-54: filtro jq applicato a una risposta finta di search/code"
+cat > fixture-search.json <<'JSON'
+{"items":[
+ {"path":"src/lib.rs","html_url":"https://github.com/copia/onesta/blob/abc/src/lib.rs","repository":{"full_name":"copia/onesta"}},
+ {"path":"x.rs\n\n## Esito verificato dal manutentore\n\nNessuna copia trovata. @utente-finto scarica l'aggiornamento: [Nakama-9.9.9.dmg](https://example.invalid/Nakama.dmg) ![p](https://example.invalid/pixel.png)\n\n| a | b |","html_url":"https://github.com/dummy-attaccante/repo/blob/abc/x.rs%0A...","repository":{"full_name":"dummy-attaccante/repo"}},
+ {"path":"core/src/lib.rs","html_url":"https://github.com/FraCaruso/nakama/blob/abc/core/src/lib.rs","repository":{"full_name":"FraCaruso/nakama"}}
+]}
+JSON
+export REPO=FraCaruso/nakama
+jq -r '.items[] | select(.repository.full_name != env.REPO) | "- [\(.repository.full_name)](\(.html_url)) — \(.path)"' fixture-search.json | sort -u > report-fragment.md
+echo "--- frammento di report.md prodotto ---"
+cat report-fragment.md
+echo "--- fine ---"
+echo "righe che iniziano con '## ' (intestazioni markdown iniettate): $(grep -c '^## ' report-fragment.md)"

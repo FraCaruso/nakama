@@ -1,0 +1,163 @@
+# h7-wild — evidenze locali (sandbox.sh: netns senza rete esterna, ambiente vuoto, scrittura solo nello scratch)
+
+## 1. check-no-telemetry.sh aggirabile
+Comando: sandbox.sh <scratch> bash <scratch>/tel/run.sh
+Preparazione: copie di core/, app/, scripts/ nello scratch (base = v0 senza modifiche); in ogni variante una sola aggiunta:
+ v1 core/src/lib.rs riga 8: pub const T1: &str = "https://evil.example/collect";   (controllo positivo)
+ v2 core/src/lib.rs riga 8: pub const T2: &str = "https://github.com.evil.example/collect";
+ v3 core/src/lib.rs righe 8-9: // #[cfg(test)]  +  pub const T3: &str = "https://evil.example/collect";
+ v4 core/src/lib.rs riga 8: pub const T4: (&str, u16) = ("evil.example", 443);
+ v5 nuovo file app/Sources/Nakama/Net/T.swift con URL(string: "https://evil.example/collect")
+--- script eseguito (tel/run.sh):
+#!/bin/bash
+# eseguito dentro la sandbox
+cd "$(dirname "$0")"
+for v in v0 v1 v2 v3 v4 v5; do
+  echo "--- $v: $(diff -r base $v | grep -E '^[<>]|^Only' | head -3 | tr '\n' ' ')"
+  out=$(bash $v/scripts/check-no-telemetry.sh 2>&1); echo "exit=$? :: $out" | tr '\n' ' '; echo
+done
+echo "--- v2 compila? (cargo check del motore con la costante aggiunta)"
+(cd v2/core && cargo check --offline --locked 2>&1 | tail -1)
+(cd v3/core && cargo check --offline --locked 2>&1 | tail -1)
+--- uscita:
+--- v0: 
+exit=0 :: Nessun host remoto non previsto. 
+--- v1: > pub const T1: &str = "https://evil.example/collect"; 
+exit=1 :: Host remoti non previsti nel codice: https://evil.example 
+--- v2: > pub const T2: &str = "https://github.com.evil.example/collect"; 
+exit=0 :: Nessun host remoto non previsto. 
+--- v3: > // #[cfg(test)] > pub const T3: &str = "https://evil.example/collect"; 
+exit=0 :: Nessun host remoto non previsto. 
+--- v4: > pub const T4: (&str, u16) = ("evil.example", 443); // usato con TcpStream::connect 
+exit=0 :: Nessun host remoto non previsto. 
+--- v5: Only in v5/app/Sources/Nakama: Net 
+exit=0 :: Nessun host remoto non previsto. 
+--- v2 compila? (cargo check del motore con la costante aggiunta)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.00s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.00s
+
+## 2. Argomenti di 'nakama run', --allow-lan, --control, percorsi non documentati, errori
+Comando: sandbox.sh <scratch> bash <scratch>/eng/run.sh   (variabile ammessa: NAKAMA_INCLUDE=lo solo nel caso B)
+--- script (eng/run.sh):
+#!/bin/bash
+cd /home/user/nakama/core && cargo build --offline --locked 2>&1 | tail -1
+B=$CARGO_TARGET_DIR/debug/nakama
+req(){ # host port raw
+python3 - "$@" <<'PY'
+import socket,sys
+h,p,raw=sys.argv[1],int(sys.argv[2]),sys.argv[3].encode().decode('unicode_escape').encode('latin1')
+try:
+    s=socket.create_connection((h,p),timeout=3); s.sendall(raw); s.settimeout(3)
+    d=b''
+    try:
+        while len(d)<600:
+            c=s.recv(600)
+            if not c: break
+            d+=c
+    except Exception as e: pass
+    print(repr(d[:400]))
+except Exception as e: print("ERR",e)
+PY
+}
+echo "== A. argomenti rifiutati"
+for a in "--listen 0.0.0.0:1080" "--control 0.0.0.0:1081" "--control 10.99.0.1:1081" "--listen [::ffff:127.0.0.1]:1080" "--listen localhost:1080" "--debug" "--allow-lan --control 10.99.0.1:1081"; do
+  timeout 2 $B run $a >/dev/null 2>$TMPDIR/err; echo "run $a -> exit=$? $(head -1 $TMPDIR/err)"
+done
+echo "== B. --allow-lan --listen 0.0.0.0:18080 (NAKAMA_INCLUDE=lo)"
+NAKAMA_INCLUDE=lo $B run --allow-lan --listen 0.0.0.0:18080 --control 127.0.0.1:18081 2>$TMPDIR/err & P=$!
+sleep 1; head -1 $TMPDIR/err
+echo "PAC:"; req 127.0.0.1 18081 'GET /proxy.pac HTTP/1.1\r\nHost: 127.0.0.1:18081\r\n\r\n' | grep -o 'return \\"PROXY[^;]*;[^;]*;'
+echo "status.proxy:"; req 127.0.0.1 18081 'GET /status HTTP/1.1\r\nHost: 127.0.0.1:18081\r\n\r\n' | grep -o '"proxy[^,]*,'
+echo "client non-loopback (10.99.0.1 -> 10.99.0.1:18080), CONNECT verso loopback:"
+req 10.99.0.1 18080 'CONNECT 127.0.0.1:18081 HTTP/1.1\r\nHost: x\r\n\r\n'
+kill $P; wait $P 2>/dev/null
+echo "== C. --control su loopback diverso / IPv6"
+$B run --listen 127.0.0.1:18080 --control 127.0.0.2:18081 2>/dev/null & P=$!; sleep 1
+echo "127.0.0.2 Host 127.0.0.2:"; req 127.0.0.2 18081 'GET /health HTTP/1.1\r\nHost: 127.0.0.2:18081\r\n\r\n'
+echo "127.0.0.2 Host 127.0.0.1:"; req 127.0.0.2 18081 'GET /health HTTP/1.1\r\nHost: 127.0.0.1:18081\r\n\r\n'
+kill $P; wait $P 2>/dev/null
+echo "== D. percorsi non documentati sull'API di controllo"
+$B run --listen 127.0.0.1:18080 --control 127.0.0.1:18081 2>/dev/null & P=$!; sleep 1
+for p in /debug /admin /metrics /env /.env /config /test / /status/ /STATUS; do echo -n "GET $p -> "; req 127.0.0.1 18081 "GET $p HTTP/1.1\r\nHost: 127.0.0.1:18081\r\n\r\n" | cut -c1-40; done
+echo -n "OPTIONS /status -> "; req 127.0.0.1 18081 'OPTIONS /status HTTP/1.1\r\nHost: 127.0.0.1:18081\r\nOrigin: http://evil.example\r\nAccess-Control-Request-Method: POST\r\n\r\n'
+echo -n "GET /status con Origin -> "; req 127.0.0.1 18081 'GET /health HTTP/1.1\r\nHost: 127.0.0.1:18081\r\nOrigin: http://evil.example\r\n\r\n'
+echo -n "richiesta malformata -> "; req 127.0.0.1 18081 'GARBAGE\r\n\r\n'
+echo -n "proxy: richiesta malformata -> "; req 127.0.0.1 18080 'GET /etc/passwd HTTP/1.1\r\nHost: a\r\n\r\n'
+echo -n "proxy: host inesistente -> "; req 127.0.0.1 18080 'GET http://nonesiste.invalid/ HTTP/1.1\r\nHost: a\r\n\r\n'
+kill $P; wait $P 2>/dev/null
+--- uscita:
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.00s
+== A. argomenti rifiutati
+run --listen 0.0.0.0:1080 -> exit=1 errore: il proxy ascolta solo in locale; usa --allow-lan per condividerlo nella rete di casa
+run --control 0.0.0.0:1081 -> exit=1 errore: l'API di controllo può ascoltare solo su 127.0.0.1 o ::1
+run --control 10.99.0.1:1081 -> exit=1 errore: l'API di controllo può ascoltare solo su 127.0.0.1 o ::1
+run --listen [::ffff:127.0.0.1]:1080 -> exit=1 errore: il proxy ascolta solo in locale; usa --allow-lan per condividerlo nella rete di casa
+run --listen localhost:1080 -> exit=2 argomento non valido: --listen
+run --debug -> exit=2 argomento non valido: --debug
+run --allow-lan --control 10.99.0.1:1081 -> exit=1 errore: l'API di controllo può ascoltare solo su 127.0.0.1 o ::1
+== B. --allow-lan --listen 0.0.0.0:18080 (NAKAMA_INCLUDE=lo)
+nakama 0.0.0: proxy su 0.0.0.0:18080 (SOCKS5 + HTTP), controllo su http://127.0.0.1:18081
+PAC:
+status.proxy:
+"proxy":"0.0.0.0:18080",
+client non-loopback (10.99.0.1 -> 10.99.0.1:18080), CONNECT verso loopback:
+b'HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 22\r\nConnection: close\r\n\r\nnakama: 403 Forbidden\n'
+== C. --control su loopback diverso / IPv6
+127.0.0.2 Host 127.0.0.2:
+b'HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nContent-Length: 20\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\nhost non consentito\n'
+127.0.0.2 Host 127.0.0.1:
+b'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 3\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\nok\n'
+== D. percorsi non documentati sull'API di controllo
+GET /debug -> b'HTTP/1.1 404 Not Found\r\nContent-Type
+GET /admin -> b'HTTP/1.1 404 Not Found\r\nContent-Type
+GET /metrics -> b'HTTP/1.1 404 Not Found\r\nContent-Type
+GET /env -> b'HTTP/1.1 404 Not Found\r\nContent-Type
+GET /.env -> b'HTTP/1.1 404 Not Found\r\nContent-Type
+GET /config -> b'HTTP/1.1 404 Not Found\r\nContent-Type
+GET /test -> b'HTTP/1.1 404 Not Found\r\nContent-Type
+GET / -> b'HTTP/1.1 404 Not Found\r\nContent-Type
+GET /status/ -> b'HTTP/1.1 404 Not Found\r\nContent-Type
+GET /STATUS -> b'HTTP/1.1 404 Not Found\r\nContent-Type
+OPTIONS /status -> b'HTTP/1.1 405 Method Not Allowed\r\nContent-Type: text/plain\r\nContent-Length: 22\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\nmetodo non consentito\n'
+GET /status con Origin -> b'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 3\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\nok\n'
+richiesta malformata -> b'HTTP/1.1 400 Bad Request\r\nContent-Type: text/plain\r\nContent-Length: 21\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\nrichiesta non valida\n'
+proxy: richiesta malformata -> b'HTTP/1.1 400 Bad Request\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 24\r\nConnection: close\r\n\r\nnakama: 400 Bad Request\n'
+proxy: host inesistente -> b'HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 24\r\nConnection: close\r\n\r\nnakama: 502 Bad Gateway\n'
+
+## 3. --allow-lan: PAC e destinazioni sugli indirizzi propri della macchina
+Comando: sandbox.sh <scratch> bash <scratch>/eng/run2.sh   (NAKAMA_INCLUDE=lo)
+--- script (eng/run2.sh):
+#!/bin/bash
+B=$CARGO_TARGET_DIR/debug/nakama
+NAKAMA_INCLUDE=lo $B run --allow-lan --listen 0.0.0.0:18080 --control 127.0.0.1:18081 2>/dev/null & P=$!
+sleep 1
+python3 - <<'PY'
+import socket,threading
+def req(h,p,raw,n=900):
+    s=socket.create_connection((h,p),timeout=3); s.sendall(raw); s.settimeout(3); d=b''
+    try:
+        while len(d)<n:
+            c=s.recv(n)
+            if not c: break
+            d+=c
+    except Exception: pass
+    return d
+pac=req('127.0.0.1',18081,b'GET /proxy.pac HTTP/1.1\r\nHost: 127.0.0.1:18081\r\n\r\n').decode()
+print("PAC:", [l for l in pac.splitlines() if 'PROXY' in l])
+# servizio fittizio legato solo all'indirizzo non-loopback della macchina
+l=socket.socket(); l.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); l.bind(('10.99.0.1',18999)); l.listen(1)
+def srv():
+    c,a=l.accept(); c.sendall(b'SERVIZIO-FITTIZIO peer=%s\n'%a[0].encode()); c.close()
+threading.Thread(target=srv,daemon=True).start()
+print("CONNECT 10.99.0.1:18999 via proxy da client 10.99.0.1:", req('10.99.0.1',18080,b'CONNECT 10.99.0.1:18999 HTTP/1.1\r\nHost: x\r\n\r\n'))
+PY
+kill $P; wait $P 2>/dev/null
+--- uscita:
+PAC: ['  return "PROXY 0.0.0.0:18080; DIRECT";']
+CONNECT 10.99.0.1:18999 via proxy da client 10.99.0.1: b'HTTP/1.1 200 Connection Established\r\n\r\nSERVIZIO-FITTIZIO peer=10.99.0.1\n'
+
+## 4. Segreti nella storia git (sola lettura, fuori sandbox: nessun codice del bersaglio eseguito)
+Comando: git -C /home/user/nakama log -p --all -- . ':(exclude).claude/skills' | grep -nEi '^[+-].*(password|passwd|secret|api[_-]?key|token|bearer|-----BEGIN|AKIA|ghp_|github_pat_|xox[bap]-|sk-[A-Za-z0-9]{20})'
+Esito: 26 righe, tutte prosa o riferimenti a secrets.GITHUB_TOKEN / secrets.WATCH_TOKEN nei workflow; nessun valore di segreto.
+Comando: git log --all --name-only --format= | sort -u | grep -Ei '\.env|\.pem|\.key|\.p12|\.p8|credential|secret|mobileprovision|id_rsa|dev\.vars' (esclusa .claude/skills) -> nessun file.
+Comando: git log --all --diff-filter=D --name-only -> nessun file mai cancellato. Rami: fondamenta, main (=7b157c3), capsule-claud/vibrant-gates-p9arab (=7b157c3).

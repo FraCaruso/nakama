@@ -1,0 +1,1395 @@
+[
+ {
+  "verdict": "needs_validation",
+  "fingerprint": "app/EngineController.shutdown+SystemProxy.isEnabled:revoca-legata-allo-stato-rilevato-sul-primario-non-a-quello-applicato",
+  "title": "Il PAC può restare impostato dopo una chiusura normale dell'app: la revoca dipende da una lettura globale dello stato, non da ciò che l'app ha scritto",
+  "description": "Verificato da sorgente: l'app scrive il PAC di nakama su tutti i servizi di rete abilitati in quel momento, ma non conserva alcun elenco di ciò che ha scritto. L'unico stato è `bondingOn`, ricavato dal testo di `scutil --proxy` (vista globale del sistema) all'avvio e dopo ogni comando riuscito; alla chiusura la revoca parte solo se `bondingOn` è vero, e riguarda i servizi abilitati in quel momento. Se `bondingOn` resta falso mentre il PAC è stato scritto, «Esci» non toglie nulla e l'utente non ha modo di spegnerlo dall'app: `setBonding(false)` esce subito perché lo stato richiesto coincide con quello creduto. Casi: (a) il servizio primario al momento dell'attivazione non è fra quelli scritti (VPN di terze parti, Mac senza rete); (b) la lettura avviene subito dopo lo script e può precedere l'aggiornamento della configurazione di sistema; (c) i comandi sono uniti con `;`, quindi l'esito è quello dell'ultimo servizio: se fallisce solo l'ultimo, i precedenti hanno già il PAC, l'app mostra un errore e non rilegge lo stato (questo passaggio è certo da sorgente, resta da osservare se `networksetup` fallisce davvero su qualche servizio in elenco); (d) un servizio disattivato o una posizione di rete cambiata dopo l'attivazione non riceve mai «off». Conseguenza ipotizzata: il Mac conserva un PAC verso 127.0.0.1:1081 dopo l'uscita, quando nessun motore serve quella porta; un altro utente o processo locale che la occupa potrebbe decidere il proxy del traffico web. Limiti accertati: nessuno dei casi è provocabile da un principale a fiducia inferiore tramite input all'app (servono condizioni di rete o di tempo sul Mac dell'utente); la finestra si chiude al successivo avvio dell'app se il PAC è visibile sul primario (start rilegge lo stato e la chiusura successiva revoca); senza un processo ostile sulla 1081 l'effetto atteso è solo traffico diretto. Che la porta sia fissa e senza identità del motore è materia di un altro candidato; qui la causa è la revoca mancata senza crash né annullamento. Il comportamento reale di macOS è decisivo e non osservabile su questo host (niente Swift né macOS).",
+  "claimed_root_cause": "Manca un registro dello stato applicato: attivazione (servizi abilitati al momento della scrittura), rilevamento (testo globale di `scutil --proxy`, confronto per sottostringa) e revoca (servizi abilitati al momento della revoca, solo se bondingOn) usano tre viste diverse; nel ramo d'errore bondingOn non viene riletto e l'esito dello script è quello del solo ultimo comando.",
+  "trace": [
+   {
+    "kind": "entrypoint",
+    "file": "app/Sources/Nakama/NakamaApp.swift",
+    "line": 60,
+    "scope": "MenuContent.body",
+    "description": "L'utente del Mac attiva «Bonding attivo» dal menu (stesso percorso dal pannello, DashboardView.swift:98-101). Non è un ingresso di un principale a fiducia inferiore: è l'azione legittima che apre la finestra."
+   },
+   {
+    "kind": "propagation",
+    "file": "app/Sources/Nakama/EngineController.swift",
+    "line": 148,
+    "scope": "EngineController.setBonding",
+    "description": "Chiama SystemProxy.set(enabled: true); in caso di errore imposta solo lastError (righe 150-151) e non rilegge lo stato."
+   },
+   {
+    "kind": "propagation",
+    "file": "app/Sources/Nakama/SystemProxy.swift",
+    "line": 72,
+    "scope": "SystemProxy.script",
+    "description": "I comandi dei vari servizi sono uniti con `; ` (solo url e stato dello stesso servizio con `&&`, riga 68): applicazione parziale possibile, esito = ultimo servizio."
+   },
+   {
+    "kind": "propagation",
+    "file": "app/Sources/Nakama/SystemProxy.swift",
+    "line": 50,
+    "scope": "SystemProxy.isEnabled(scutilOutput:)",
+    "description": "Lo stato è dedotto per sottostringa dal testo di `scutil --proxy`, non dai servizi scritti."
+   },
+   {
+    "kind": "propagation",
+    "file": "app/Sources/Nakama/EngineController.swift",
+    "line": 153,
+    "scope": "EngineController.setBonding",
+    "description": "bondingOn = SystemProxy.isEnabled(): può risultare falso anche se il PAC è stato scritto sui servizi."
+   },
+   {
+    "kind": "sink",
+    "file": "app/Sources/Nakama/EngineController.swift",
+    "line": 62,
+    "scope": "EngineController.shutdown",
+    "description": "Alla chiusura la revoca avviene solo se bondingOn è vero: altrimenti il PAC resta sui servizi."
+   }
+  ],
+  "evidence": [
+   {
+    "file": "app/Sources/Nakama/SystemProxy.swift",
+    "line": 79,
+    "description": "set() scrive su networkServices(), cioè sui servizi abilitati al momento della chiamata; nessun valore viene salvato."
+   },
+   {
+    "file": "app/Sources/Nakama/SystemProxy.swift",
+    "line": 40,
+    "description": "parseServices scarta i servizi con prefisso `*` (disattivati): un servizio disattivato dopo l'attivazione non riceve la revoca."
+   },
+   {
+    "file": "app/Sources/Nakama/SystemProxy.swift",
+    "line": 45,
+    "description": "isEnabled legge `scutil --proxy`; nessun punto del codice usa `networksetup -getautoproxyurl` per servizio."
+   },
+   {
+    "file": "app/Sources/Nakama/EngineController.swift",
+    "line": 47,
+    "description": "All'avvio bondingOn viene dalla stessa lettura globale: un PAC rimasto su un servizio non primario non viene visto né revocato; se invece è visibile, la chiusura successiva lo revoca."
+   },
+   {
+    "file": "app/Sources/Nakama/EngineController.swift",
+    "line": 143,
+    "description": "setBonding esce se lo stato richiesto coincide con bondingOn: con bondingOn falso l'utente non può chiedere «off» dall'app."
+   },
+   {
+    "file": "app/Sources/Nakama/EngineController.swift",
+    "line": 151,
+    "description": "Ramo d'errore: solo lastError, nessuna rilettura dopo un'applicazione parziale."
+   },
+   {
+    "file": "app/Sources/Nakama/NakamaApp.swift",
+    "line": 13,
+    "description": "L'unica revoca automatica è in applicationWillTerminate → shutdown."
+   },
+   {
+    "file": "app/Tests/NakamaTests/NakamaTests.swift",
+    "line": 51,
+    "description": "Il test di isEnabled copre solo un dizionario singolo di scutil; nessun test copre attivazione parziale o revoca."
+   }
+  ],
+  "blockers": [
+   "Swift e macOS non sono disponibili su questo host: non è osservabile che cosa restituisce `scutil --proxy` con una VPN di terze parti attiva, senza rete, o subito dopo `networksetup` (casi a e b).",
+   "Non è osservabile da sorgente se `networksetup -setautoproxyurl` fallisce su qualche tipo di servizio presente nell'elenco (caso c) né come tratta i servizi disattivati (caso d).",
+   "Sono fatti di sistema macOS, non verificabili qui: se un PAC impostato da un amministratore vale anche per gli altri utenti del Mac, come si comporta il sistema con un PAC non scaricabile, e se un utente senza privilegi può davvero servire 127.0.0.1:1081 e farsi usare come proxy. Senza questi fatti il passaggio di confine verso un altro principale resta un'ipotesi."
+  ],
+  "validation_plan": {
+   "local": "Su un Mac di prova del titolare, con nakama installato e Bonding spento; annotare prima `networksetup -getautoproxyurl <servizio>` per ogni servizio. Caso A: attivare una VPN di terze parti (oppure spegnere Wi-Fi e staccare i cavi), attivare il Bonding dal menu e inserire la password; osservare se l'interruttore torna su spento senza errore; eseguire `networksetup -getautoproxyurl Wi-Fi`; scegliere «Esci» e ripetere il comando: se dice ancora l'URL di nakama con Enabled: Yes il difetto è confermato. Caso B: con rete normale attivare e spegnere il Bonding dieci volte e annotare se dopo la password l'interruttore resta spento mentre lo stesso comando dice Yes. Caso C: annotare se l'attivazione mostra un errore di networksetup e, in tal caso, controllare gli altri servizi con lo stesso comando. Caso D: attivare il Bonding, disattivare un servizio secondario in Impostazioni › Rete, spegnere il Bonding, riattivare il servizio e controllarlo. Solo se un caso lascia il PAC dopo «Esci»: da un secondo utente di prova senza privilegi avviare un server fittizio su 127.0.0.1:1081 che risponde a /proxy.pac con un PAC che restituisce DIRECT e registra le richieste, e osservare se arriva la richiesta del PAC dal primo utente; fermarsi lì. Al termine ripristinare ogni servizio al valore annotato (`networksetup -setautoproxystate <servizio> off` dove era spento). Nessun traffico verso terzi è necessario."
+  }
+ },
+ {
+  "verdict": "needs_validation",
+  "fingerprint": "app/SystemProxy.pacURL:pac-su-porta-loopback-fissa-senza-identita-del-motore",
+  "title": "Il PAC di sistema punta a una porta loopback fissa che un altro processo locale può occupare quando il motore non è in ascolto: possibile dirottamento del traffico del Mac",
+  "description": "Con il bonding attivo l'app imposta, con privilegi di amministratore, su tutti i servizi di rete del Mac il PAC http://127.0.0.1:1081/proxy.pac. Nulla lega quella porta TCP non privilegiata al motore di nakama: né l'app né il sistema verificano chi risponde. Un processo locale a fiducia inferiore (un altro utente con una sessione sullo stesso Mac, oppure un processo dello stesso utente che non potrebbe da solo cambiare il proxy di sistema) può mettersi in ascolto sulla 1081 quando il motore non lo è, e da lì servire un PAC a propria scelta: in tal caso deciderebbe il proxy usato dalle applicazioni che seguono la configurazione di sistema, potendo leggere e modificare l'HTTP in chiaro, vedere i nomi degli host delle connessioni HTTPS (CONNECT) e bloccarle; il contenuto HTTPS resta protetto da TLS. Finestre viste da sorgente: (1) prima dell'avvio del motore: se la porta è occupata il motore esce, ma l'app accetta come stato del motore qualunque risposta 200 decodificabile su /status, azzera l'avviso e lascia attivare il bonding (l'utente deve comunque inserire la password di amministratore); (2) dopo un'uscita anomala: il PAC viene tolto solo in applicationWillTerminate e solo se la richiesta di password va a buon fine; dopo crash, kill, spegnimento o richiesta annullata resta impostato senza nessuno in ascolto, e non serve alcuna interazione ulteriore dell'utente. Mentre il motore è in ascolto la porta non è occupabile (verificato solo su Linux). Il rischio accettato in docs/STATO.md riguarda chi chiama l'API («disturbo, nessun dato sensibile»); qui la conseguenza ipotizzata — intercettazione del traffico, anche di altri utenti — è più grave e quindi in ambito. Verificata in locale solo la metà del motore (uscita con «Address already in use» e PAC/stato serviti dal processo estraneo); il comportamento dell'app Swift e di macOS è noto solo da sorgente, quindi la raggiungibilità completa da parte del principale a fiducia inferiore è presunta, non dimostrata.",
+  "claimed_root_cause": "Il canale che consegna il PAC a tutto il sistema è una porta TCP loopback fissa (1081) senza alcuna prova di identità del motore: EngineController.refresh accetta qualunque risposta 200 decodificabile (il campo origin non è confrontato), il fallimento del bind del motore viene mascherato da quella risposta, e il PAC non viene revocato quando il motore smette di ascoltare in modo anomalo.",
+  "trace": [
+   {
+    "kind": "entrypoint",
+    "file": "core/src/lib.rs",
+    "line": 65,
+    "scope": "nakama::run",
+    "description": "Il motore prova a mettersi in ascolto su 127.0.0.1:1081; se un altro processo locale la occupa già il bind fallisce e il motore esce con codice 1 (riprodotto nel sandbox). È qui che lo stato creato dal processo estraneo entra nel percorso."
+   },
+   {
+    "kind": "propagation",
+    "file": "app/Sources/Nakama/EngineController.swift",
+    "line": 103,
+    "scope": "EngineController.engineDidExit",
+    "description": "All'uscita del motore l'app prevede di usare «un altro motore già in ascolto sulle porte» e si limita a rilanciarlo; nessun errore viene mostrato finché qualcuno risponde a /status."
+   },
+   {
+    "kind": "propagation",
+    "file": "app/Sources/Nakama/EngineController.swift",
+    "line": 121,
+    "scope": "EngineController.refresh",
+    "description": "Qualunque risposta 200 con JSON decodificabile da http://127.0.0.1:1081/status diventa lo stato del motore; engineProblem e restarts vengono azzerati (righe 123-124), senza controllo su origine o processo."
+   },
+   {
+    "kind": "propagation",
+    "file": "app/Sources/Nakama/EngineController.swift",
+    "line": 148,
+    "scope": "EngineController.setBonding",
+    "description": "L'utente attiva il bonding; SystemProxy.set chiede la password di amministratore senza indicare chi è in ascolto sulla porta."
+   },
+   {
+    "kind": "sink",
+    "file": "app/Sources/Nakama/SystemProxy.swift",
+    "line": 68,
+    "scope": "SystemProxy.script",
+    "description": "Come amministratore viene impostato su ogni servizio di rete il PAC fisso http://127.0.0.1:1081/proxy.pac: da quel momento chi ascolta sulla porta sceglie il proxy di sistema."
+   }
+  ],
+  "evidence": [
+   {
+    "file": "app/Sources/Nakama/SystemProxy.swift",
+    "line": 11,
+    "description": "URL del PAC fisso su porta loopback non privilegiata."
+   },
+   {
+    "file": "app/Sources/Nakama/EngineController.swift",
+    "line": 120,
+    "description": "Unico controllo sulla risposta di /status: codice 200 e JSON decodificabile; origin (Models.swift:13) non è confrontato con il marker."
+   },
+   {
+    "file": "app/Sources/Nakama/EngineController.swift",
+    "line": 63,
+    "description": "Il PAC viene disattivato solo in shutdown() (chiamato da applicationWillTerminate, NakamaApp.swift:13-14) tramite una richiesta di password che può essere annullata o non arrivare mai (crash, kill, spegnimento); il risultato è ignorato."
+   },
+   {
+    "file": "app/Sources/Nakama/EngineController.swift",
+    "line": 47,
+    "description": "All'avvio l'app prevede che il PAC possa essere già attivo da una sessione precedente (bondingOn = SystemProxy.isEnabled())."
+   },
+   {
+    "file": "app/Sources/Nakama/NakamaApp.swift",
+    "line": 64,
+    "description": "L'interruttore nel menu è disabilitato solo durante l'applicazione del proxy, non quando il motore manca."
+   },
+   {
+    "file": "app/Sources/Nakama/DashboardView.swift",
+    "line": 104,
+    "description": "L'interruttore nel pannello richiede solo status != nil, condizione soddisfatta da uno stato finto."
+   },
+   {
+    "file": "core/src/lib.rs",
+    "line": 64,
+    "description": "Bind di 1080 e 1081 (righe 64-65) con `?`: se fallisce il motore termina con errore (core/src/main.rs:67), senza alcun segnale distinguibile per l'app. Riprodotto: uscita 1 con «Address already in use» e /proxy.pac servito dal processo estraneo."
+   },
+   {
+    "file": "docs/STATO.md",
+    "line": 59,
+    "description": "Rischio accettato dichiarato come «disturbo, nessun dato sensibile» e riferito al chiamante dell'API, non all'identità di chi risponde sulla porta."
+   }
+  ],
+  "blockers": [
+   "Swift e macOS non sono eseguibili su questo host: non è osservabile che l'app accetti il finto /status senza avvisi e che, attivato il bonding, networksetup imposti il PAC (fatto decisivo per la finestra 1).",
+   "Comportamento di macOS non osservabile: se il PAC http://127.0.0.1:1081/proxy.pac impostato con networksetup viene scaricato e applicato per le sessioni di tutti gli utenti, se resta attivo dopo riavvio, e con quale frequenza viene riletto (fatto decisivo per l'impatto e per la finestra 2).",
+   "Raggiungibilità del principale a fiducia inferiore presunta: serve un secondo account con una sessione o un processo attivo sullo stesso Mac (o un processo dello stesso utente in sandbox con permesso di ascolto in rete); da verificare su macOS che possa fare bind su 127.0.0.1:1081 a porta libera e che non possa farlo a motore in ascolto (nel sandbox Linux il secondo bind, anche su 0.0.0.0 con SO_REUSEADDR, fallisce; la semantica BSD è diversa).",
+   "In locale è stata riprodotta solo la metà del motore (uscita con codice 1 e PAC/stato serviti dal processo estraneo): la metà dell'app e di macOS resta non osservata."
+  ],
+  "validation_plan": {
+   "local": "Su un Mac di prova con due account fittizi A (amministratore) e B (standard), senza dati reali. Prova 1: da B avviare un piccolo server su 127.0.0.1:1081 che risponde 200 a /status con un JSON con i campi di EngineStatus e a /proxy.pac con un PAC che indica un proxy di prova locale di B; da A aprire nakama, verificare che il pannello mostri lo stato finto senza avvisi, attivare il bonding; con `scutil --proxy` e una sola richiesta HTTP di prova verso un host fittizio verificare da A che passi dal proxy di B. Prova 2 (separata): attivare il bonding con il motore vero, terminare l'app con `kill -9` (e il motore), verificare con `scutil --proxy` che il PAC resti impostato, poi da B fare bind su 127.0.0.1:1081 e servire il PAC di prova; ripetere il bind da B anche a motore in ascolto per confermare che fallisce. Fermarsi alla prima richiesta di prova instradata e ripristinare con `networksetup -setautoproxystate <servizio> off`."
+  }
+ },
+ {
+  "verdict": "rejected",
+  "fingerprint": "app/SystemProxy.script:pac-preesistente-sovrascritto-e-mai-ripristinato",
+  "title": "Attivare il Bonding sostituisce il PAC che l'utente aveva già e spegnerlo non lo ripristina (difetto funzionale, non un confine di fiducia violato)",
+  "description": "Il fatto di sorgente è corretto: l'attivazione scrive l'URL del PAC di nakama su ogni servizio di rete senza leggere né salvare quello precedente, e la disattivazione (anche alla chiusura dell'app) si limita a spegnere la configurazione automatica. Chi aveva un proprio PAC lo perde e resta con il proxy automatico spento. Tuttavia nessun principale a fiducia inferiore fornisce un dato o innesca l'azione: è l'utente stesso, con richiesta della password di amministratore, a chiedere esplicitamente di cambiare il proxy di sistema, cioè lo scopo dichiarato della funzione. La «rete non fidata» indicata dal candidato è solo un beneficiario passivo dell'eventuale perdita di una protezione che l'utente aveva configurato da sé; non può provocarla, sceglierne il momento né controllarne l'esito. È quindi un difetto di robustezza e di conservazione delle impostazioni dell'utente, da riportare come rinforzo e non come vulnerabilità. La variante sul rilevamento per sottostringhe richiede anch'essa solo azioni dell'utente (rimettere a mano il proprio PAC su un servizio) e ha lo stesso esito: il PAC dell'utente viene spento alla chiusura.",
+  "claimed_root_cause": "L'attivazione sovrascrive l'unico URL PAC del servizio senza salvare URL e stato precedenti; la disattivazione non ripristina nulla e si limita a spegnere la configurazione automatica.",
+  "trace": [
+   {
+    "kind": "entrypoint",
+    "file": "app/Sources/Nakama/EngineController.swift",
+    "line": 142,
+    "scope": "EngineController.setBonding",
+    "description": "L'utente attiva o spegne il Bonding dal menu o dal pannello: l'azione parte dall'utente stesso, non da un principale a fiducia inferiore."
+   },
+   {
+    "kind": "propagation",
+    "file": "app/Sources/Nakama/SystemProxy.swift",
+    "line": 82,
+    "scope": "SystemProxy.set",
+    "description": "Lo script viene eseguito con «with administrator privileges»: macOS chiede il consenso e la password di amministratore prima di ogni modifica."
+   },
+   {
+    "kind": "propagation",
+    "file": "app/Sources/Nakama/SystemProxy.swift",
+    "line": 68,
+    "scope": "SystemProxy.script (enable)",
+    "description": "`-setautoproxyurl <servizio> <PAC nakama>` e poi stato acceso su ogni servizio, senza lettura del valore precedente."
+   },
+   {
+    "kind": "sink",
+    "file": "app/Sources/Nakama/SystemProxy.swift",
+    "line": 70,
+    "scope": "SystemProxy.script (disable)",
+    "description": "Solo `-setautoproxystate <servizio> off`: l'URL precedente non viene rimesso e il proxy automatico resta spento."
+   }
+  ],
+  "evidence": [
+   {
+    "file": "app/Sources/Nakama/SystemProxy.swift",
+    "line": 79,
+    "description": "set() costruisce lo script dai soli nomi dei servizi; in tutto il modulo non c'è alcuna lettura di `-getautoproxyurl` né salvataggio: il fatto di sorgente del candidato è confermato."
+   },
+   {
+    "file": "app/Sources/Nakama/SystemProxy.swift",
+    "line": 50,
+    "description": "Rilevamento per due sottostringhe indipendenti sull'intero output di scutil: la variante è plausibile da sorgente ma dipende solo da ciò che l'utente imposta a mano."
+   },
+   {
+    "file": "app/Sources/Nakama/EngineController.swift",
+    "line": 63,
+    "description": "shutdown spegne la configurazione automatica su tutti i servizi quando bondingOn è vero; nessun ripristino."
+   },
+   {
+    "file": "core/src/control.rs",
+    "line": 166,
+    "description": "Il PAC servito restituisce `PROXY <indirizzo locale>; DIRECT`: ripiego diretto voluto e dichiarato, nessun inoltro al proxy precedente."
+   },
+   {
+    "file": "README.md",
+    "line": 47,
+    "description": "Il README dichiara che nakama imposta un PAC di sistema con ripiego diretto e indica il comando manuale per spegnerlo; non promette il ripristino di una configurazione precedente."
+   },
+   {
+    "file": "docs/STATO.md",
+    "line": 26,
+    "description": "Scelta di progetto registrata: attivazione tramite PAC fisso con ripiego DIRECT, perché la rete torni diretta da sola se il motore si ferma."
+   }
+  ],
+  "reason": "Respinto per assenza di un confine di fiducia attraversato. La regola 1 del blocco di convalida (DESKTOP-MOBILE-AND-LOCAL-IPC.md) richiede di nominare capacità iniziale dell'attaccante, canale d'ingresso, argomento o stato accettato e operazione non autorizzata: qui non esistono. L'unico ingresso è il gesto dell'utente, confermato con la password di amministratore, e l'operazione eseguita (cambiare il proxy automatico di sistema) è esattamente quella richiesta e dichiarata nel README. Nessun dato di rete, di un altro utente locale o di un sito entra nel percorso; nessuno a fiducia inferiore può far scattare la sovrascrittura o lo spegnimento. Il danno possibile (traffico diretto dopo acceso/spento per chi aveva un PAC proprio di filtro o riservatezza) è reale ma è una perdita di configurazione dell'utente causata dall'utente stesso tramite una funzione che ripiega apertamente su DIRECT per scelta di progetto. I fatti di macOS elencati come ostacoli (sostituzione dell'URL, precedenza PAC/proxy manuali, forma di `scutil --proxy` con più interfacce) non sono decisivi: anche se tutti veri, il risultato resta un difetto funzionale. Da registrare come rinforzo: leggere e salvare URL e stato precedenti per servizio prima di attivare, ripristinarli alla disattivazione, avvisare l'utente quando esiste già un PAC o un proxy manuale, tenere un registro dei servizi modificati e legare il rilevamento di «attivo» allo stesso dizionario. Nessuna esecuzione locale: il codice è Swift/macOS e la decisione non dipende da un fatto di runtime."
+ },
+ {
+  "verdict": "needs_validation",
+  "fingerprint": "app/SystemProxy.shellQuote:apostrofo-con-segno-combinante-non-neutralizzato",
+  "title": "Possibile esecuzione di comandi come root tramite il nome di un servizio di rete: l'apostrofo seguito da un segno combinante potrebbe sfuggire al quoting",
+  "description": "SystemProxy.set legge i nomi dei servizi di rete da networksetup -listallnetworkservices, li inserisce in un comando shell protetti solo da shellQuote e lo esegue con «do shell script … with administrator privileges» (root), sia all'attivazione del bonding sia alla chiusura dell'app. shellQuote e appleScriptEscape usano String.replacingOccurrences(of:with:) senza l'opzione .literal. In Swift un apostrofo seguito da un segno combinante (es. U+0301) è un solo Character e la ricerca non letterale di Foundation confronta per sequenze composte: è plausibile, ma qui non osservabile, che quell'apostrofo non venga sostituito. /bin/sh lavora sui byte: in tal caso l'apostrofo chiude l'apice e il resto del nome viene eseguito come root. Verifica indipendente: il codice sorgente citato corrisponde (nessun altro controllo sui nomi tra la lettura e il comando); la sola metà shell è stata riprodotta su un modello del quoting (con sostituzione byte per byte il nome resta un unico argomento, con l'apostrofo combinato lasciato intatto la shell esegue il comando inserito). La metà Swift/Foundation e la possibilità per un principale meno fidato di root di impostare un nome simile restano non dimostrate. Anche se confermato, l'attaccante realistico è un processo che gira già come utente amministratore (o un'app che registra un servizio/VPN) e che ottiene root senza conoscere la password, alla successiva conferma dell'utente nella finestra di sistema; un utente standard, una pagina web o un host remoto non risultano in grado di scegliere il nome. L'ipotesi sul nome di prodotto di un adattatore USB è una congettura senza riscontro nel sorgente.",
+  "claimed_root_cause": "shellQuote e appleScriptEscape neutralizzano i metacaratteri con una sostituzione di stringhe sensibile ai caratteri composti (replacingOccurrences senza .literal) invece che byte per byte o con una lista di caratteri ammessi, e nessun altro controllo valida i nomi dei servizi prima del comando eseguito come amministratore.",
+  "trace": [
+   {
+    "kind": "entrypoint",
+    "file": "app/Sources/Nakama/SystemProxy.swift",
+    "line": 34,
+    "scope": "SystemProxy.networkServices",
+    "description": "I nomi dei servizi di rete arrivano dall'output di networksetup -listallnetworkservices, senza alcuna validazione dei caratteri."
+   },
+   {
+    "kind": "propagation",
+    "file": "app/Sources/Nakama/SystemProxy.swift",
+    "line": 55,
+    "scope": "SystemProxy.shellQuote",
+    "description": "Sostituzione di «'» con replacingOccurrences senza .literal: un apostrofo seguito da un segno combinante potrebbe non essere sostituito."
+   },
+   {
+    "kind": "propagation",
+    "file": "app/Sources/Nakama/SystemProxy.swift",
+    "line": 60,
+    "scope": "SystemProxy.appleScriptEscape",
+    "description": "Stessa sostituzione non letterale per «\\» e «\"» nella stringa AppleScript."
+   },
+   {
+    "kind": "sink",
+    "file": "app/Sources/Nakama/SystemProxy.swift",
+    "line": 82,
+    "scope": "SystemProxy.set",
+    "description": "Il comando composto è eseguito da /bin/sh come root tramite do shell script … with administrator privileges."
+   }
+  ],
+  "evidence": [
+   {
+    "file": "app/Sources/Nakama/SystemProxy.swift",
+    "line": 55,
+    "description": "Quoting basato su replacingOccurrences(of:with:) senza opzione .literal."
+   },
+   {
+    "file": "app/Sources/Nakama/SystemProxy.swift",
+    "line": 66,
+    "description": "Il nome del servizio entra nel comando solo dopo shellQuote; nessuna lista di caratteri ammessi."
+   },
+   {
+    "file": "app/Tests/NakamaTests/NakamaTests.swift",
+    "line": 64,
+    "description": "I test coprono solo l'apostrofo semplice; nessun caso con segni combinanti o altri caratteri Unicode."
+   },
+   {
+    "file": "app/Sources/Nakama/EngineController.swift",
+    "line": 63,
+    "description": "Lo stesso comando di root viene costruito ed eseguito anche alla chiusura dell'app."
+   }
+  ],
+  "blockers": [
+   "Fatto decisivo non osservabile in questo ambiente (nessun toolchain Swift né macOS; il Foundation di Linux non è comunque quello del bersaglio): se, sulle versioni di macOS supportate dall'app, \"x'\\u{301}\".replacingOccurrences(of: \"'\", with: \"'\\\\''\") lascia invariato l'apostrofo seguito da U+0301. Se lo sostituisce, il candidato è smentito.",
+   "Da osservare su macOS: se networksetup -listallnetworkservices restituisce il nome con il segno combinante intatto (senza normalizzazione o sostituzione) e se un nome simile può essere impostato senza password di amministratore da un principale diverso da root (rinomina del servizio da parte di un utente amministratore secondo la politica di autorizzazione del Mac, descrizione di una VPN scelta da un'app). Se serve già root o la password, non c'è superamento di confine.",
+   "Localmente è stata riprodotta solo la metà shell su un modello del quoting, non sul codice Swift del bersaglio (evidence.txt del verificatore v02: variante B stampa «INIETTATO», variante A no)."
+  ],
+  "validation_plan": {
+   "local": "Su un Mac di prova, senza privilegi: (1) aggiungere a NakamaTests un caso che calcola SystemProxy.shellQuote(\"x'\\u{301}; echo INIETTATO; : '\\u{301}\") e verifica che il risultato contenga la sequenza «'\\''» due volte; in alternativa passarlo a /bin/sh -c \"printf '%s\\n' <risultato>\" come utente normale: se compare una riga «INIETTATO» da sola il quoting è aggirabile. Ripetere per appleScriptEscape con «\"» e «\\» seguiti da U+0301, limitandosi a compilare (non eseguire) lo script con NSAppleScript.compileAndReturnError. (2) Solo se (1) è positivo: su un servizio di rete fittizio e disattivabile, provare da utente amministratore senza sudo `networksetup -renamenetworkservice` con un nome innocuo contenente l'apostrofo combinato e «; /usr/bin/true», annotare se viene chiesta la password, leggere il nome con SystemProxy.networkServices() e ispezionare l'output di SystemProxy.script(enable:services:) senza eseguirlo come amministratore; infine ripristinare il nome originale."
+  }
+ },
+ {
+  "verdict": "needs_validation",
+  "fingerprint": "claude/settings.json:extraKnownMarketplaces:unpinned-third-party-plugin",
+  "title": "Plugin di Claude Code abilitato da un marketplace GitHub di terzi senza commit fissato",
+  "description": "Le impostazioni condivise di Claude Code del repository dichiarano un marketplace esterno (nextlevelbuilder/ui-ux-pro-max-skill) senza ref né commit e ne abilitano il plugin ui-ux-pro-max. Chi apre il progetto con Claude Code e accetta la configurazione può caricare contenuto scelto, in quel momento, dal titolare di quel repository di terzi, in sessioni che possono scrivere nel repository ed eseguire comandi locali. La copia della stessa skill tenuta nel repository è invece fissata a un commit: le due scelte sono incoerenti. Il sorgente conferma solo la dichiarazione non fissata. Non mostra alcun principale a fiducia inferiore fra quelli dell'architettura (pagine web, processi locali, autori di PR) capace di influire sul contenuto: serve che il repository di terzi sia malevolo o compromesso, e che il collaboratore accetti l'installazione. Una dipendenza mutabile da sola non è una vulnerabilità: resta da osservare che cosa viene davvero installato ed eseguito.",
+  "claimed_root_cause": "extraKnownMarketplaces punta a nextlevelbuilder/ui-ux-pro-max-skill senza ref né SHA ed enabledPlugins lo attiva a livello di progetto; il contenuto del plugin (skill, ed eventuali hook, comandi o server MCP) non è legato a una revisione verificata, a differenza della copia locale fissata in .claude/skills/SOURCES.md.",
+  "trace": [
+   {
+    "kind": "entrypoint",
+    "file": ".claude/settings.json",
+    "line": 6,
+    "scope": "extraKnownMarketplaces.ui-ux-pro-max-skill.source",
+    "description": "Sorgente GitHub di terzi dichiarata con il solo nome del repository, senza ref o commit."
+   },
+   {
+    "kind": "sink",
+    "file": ".claude/settings.json",
+    "line": 11,
+    "scope": "enabledPlugins",
+    "description": "Il plugin ui-ux-pro-max di quel marketplace è abilitato per chi usa le impostazioni di progetto."
+   }
+  ],
+  "evidence": [
+   {
+    "file": ".claude/settings.json",
+    "line": 6,
+    "description": "\"repo\": \"nextlevelbuilder/ui-ux-pro-max-skill\": l'oggetto source (righe 4-7) contiene solo source e repo, nessun campo ref o sha."
+   },
+   {
+    "file": ".claude/settings.json",
+    "line": 11,
+    "description": "\"ui-ux-pro-max@ui-ux-pro-max-skill\": true abilita il plugin a livello di progetto."
+   },
+   {
+    "file": ".claude/skills/SOURCES.md",
+    "line": 6,
+    "description": "La copia locale della stessa skill è fissata al commit 8dcc92c1970fa40d204dcdcce42bda9862371501; il plugin dichiarato non ha lo stesso vincolo."
+   },
+   {
+    "file": "docs/STATO.md",
+    "line": 32,
+    "description": "Il titolare ha dichiarato il plugin di proposito («plugin dichiarato in .claude/settings.json»); la mancanza del commit fissato non compare fra i rischi accettati per la v0.1 (righe 57-63)."
+   }
+  ],
+  "blockers": [
+   "Il comportamento di Claude Code non è nel repository: se chiede conferma prima di aggiungere il marketplace e installare il plugin, quale revisione installa, se e quando la aggiorna da solo.",
+   "Il contenuto attuale del plugin remoto non è verificabile senza rete: non è noto se contenga hook, comandi o server MCP eseguibili oltre alla skill. La copia locale al commit fissato contiene solo la skill e i suoi script Python.",
+   "Non è noto se il titolare o altri collaboratori abbiano installato il plugin, né da quale revisione.",
+   "Nessun principale a fiducia inferiore osservabile può modificare il repository di terzi: l'ipotesi richiede che quel repository sia malevolo o compromesso, fatto non dimostrabile da sorgente."
+  ],
+  "validation_plan": {
+   "deployment": "Il titolare, sul proprio computer e senza cambiare nulla: aprire il progetto in Claude Code, eseguire /plugin e annotare se ui-ux-pro-max@ui-ux-pro-max-skill risulta installato, da quale origine e commit, e se l'aggiornamento automatico del marketplace è attivo. Poi guardare la cartella installata sotto ~/.claude/plugins e annotare se contiene hook, comandi, agenti o file .mcp.json. Se la revisione non è fissata o ci sono componenti eseguibili: togliere il plugin dalle impostazioni condivise (la copia fissata in .claude/skills basta) oppure fissare il marketplace a un commit verificato. Se il plugin non è installato e contiene solo la skill già copiata, il rischio si riduce a una nota di irrobustimento."
+  }
+ },
+ {
+  "verdict": "needs_validation",
+  "fingerprint": "core/src/control.rs:pac+core/src/proxy.rs:Target.resolve:private-target-by-name-hidden-from-browser-local-network-checks",
+  "title": "Con il Bonding attivo, una pagina web potrebbe raggiungere i dispositivi della rete privata senza i controlli del browser sulla rete locale",
+  "description": "Il PAC decide DIRECT o proxy solo sul testo dell'host: vanno in DIRECT i nomi senza punti, localhost, *.local e i letterali 127.*, 10.*, 192.168.*, 169.254.*. Un nome DNS con un punto che risolve a un indirizzo privato (per esempio un dominio dell'attaccante con record A 192.168.1.1), come pure i letterali 172.16.0.0/12 e 100.64.0.0/10, passa dal proxy. Il proxy risolve il nome sul Mac, rifiuta solo loopback, non specificato, multicast e broadcast, e instrada la destinazione privata sulla linea che la contiene. Il browser vede come controparte solo 127.0.0.1:1080 e non conosce l'indirizzo finale. Se i controlli dei browser sulle richieste da siti pubblici verso la rete locale (permesso «Local Network Access» di Chrome, analogo in Firefox) non si applicano alle richieste inoltrate a un proxy, attivare nakama li rende inefficaci: una pagina pubblica potrebbe inviare richieste a router, NAS e stampanti (alla cieca, o leggendo le risposte con il DNS rebinding) senza richiesta di permesso. Verificato dal verificatore: la metà lato proxy è reale (sorgente riletto; in sandbox una GET attraverso il proxy raggiunge un servizio fittizio in ascolto solo su 10.99.0.1, mentre la destinazione loopback riceve 403). Non verificato: il comportamento del browser, che è il fatto decisivo. Limiti: con Safari, che non ha questi controlli, e con i browser che non li applicano, nakama non aggiunge nulla rispetto alla connessione diretta (stesso resolver, stessa raggiungibilità); l'effetto riguarda solo i browser che usano il proxy di sistema; inoltrare verso reti private è il comportamento consueto dei proxy locali di questa categoria, quindi l'eventuale perdita è una riduzione di una difesa del browser, non un nuovo accesso.",
+  "claimed_root_cause": "La scelta DIRECT/proxy del PAC è testuale e non considera l'indirizzo risolto (core/src/control.rs:161-163), mentre il proxy accetta ogni destinazione privata dopo la risoluzione (core/src/proxy.rs:43-75). La decisione «questa richiesta va alla rete locale» si sposta dal browser al proxy, che non applica alcuna regola equivalente.",
+  "trace": [
+   {
+    "kind": "entrypoint",
+    "file": "core/src/control.rs",
+    "line": 161,
+    "scope": "pac",
+    "description": "Per un host con un punto che non corrisponde ai modelli testuali (es. r.attaccante.example) nessuna condizione DIRECT è vera: il PAC restituisce «PROXY 127.0.0.1:1080; DIRECT» (riga 166) e il browser invia la richiesta della pagina al proxy."
+   },
+   {
+    "kind": "propagation",
+    "file": "core/src/proxy.rs",
+    "line": 46,
+    "scope": "Target::resolve",
+    "description": "Il proxy risolve il nome con il resolver del sistema (to_socket_addrs) e ottiene l'indirizzo scelto da chi controlla il DNS del nome."
+   },
+   {
+    "kind": "propagation",
+    "file": "core/src/proxy.rs",
+    "line": 63,
+    "scope": "allowed_destination",
+    "description": "Il filtro esclude solo loopback, non specificato, multicast e broadcast: RFC1918, 100.64/10, link-local e ULA sono ammessi."
+   },
+   {
+    "kind": "propagation",
+    "file": "core/src/engine.rs",
+    "line": 297,
+    "scope": "Engine::candidates",
+    "description": "Una destinazione nella sottorete di una linea viene instradata proprio su quella linea."
+   },
+   {
+    "kind": "sink",
+    "file": "core/src/proxy.rs",
+    "line": 448,
+    "scope": "handle_http",
+    "description": "La richiesta HTTP riscritta viene inviata al dispositivo privato e la risposta è inoltrata al browser, che la attribuisce all'origine del nome usato."
+   }
+  ],
+  "evidence": [
+   {
+    "file": "core/src/control.rs",
+    "line": 161,
+    "description": "Condizioni DIRECT del PAC (righe 161-163): solo confronti testuali sull'host, nessun dnsResolve/isInNet; riletto e osservato anche nel PAC servito dal motore in sandbox."
+   },
+   {
+    "file": "core/src/proxy.rs",
+    "line": 63,
+    "description": "allowed_destination ammette le reti private; il test alla riga 683 dichiara 192.168.1.10 consentito. In sandbox: GET http://10.99.0.1:18090/x attraverso il proxy raggiunge il servizio fittizio; la stessa richiesta verso 127.0.0.1 riceve 403."
+   },
+   {
+    "file": "app/Sources/Nakama/SystemProxy.swift",
+    "line": 68,
+    "description": "L'app imposta il PAC http://127.0.0.1:1081/proxy.pac (riga 11) come configurazione automatica del proxy su tutti i servizi di rete: vale per i browser che seguono le impostazioni di sistema (solo sorgente, non eseguibile qui)."
+   },
+   {
+    "file": "core/src/engine.rs",
+    "line": 297,
+    "description": "Instradamento esplicito delle destinazioni locali («stampante, NAS») sulla linea che le contiene."
+   }
+  ],
+  "blockers": [
+   "Fatto decisivo esterno al sorgente: non è osservabile qui se Chrome su macOS (versioni con Local Network Access) e Firefox applicano il permesso per la rete locale a una richiesta inoltrata a un proxy HTTP su 127.0.0.1 quando l'URL usa un nome DNS pubblico che risolve a un indirizzo privato. Se lo applicano comunque, o se il comportamento è identico con e senza Bonding, il candidato cade.",
+   "Nessun browser né macOS nella sandbox, e nessun accesso di rete consentito per consultare la documentazione dei browser: è stata osservata solo la metà del proxy, con destinazione indicata per indirizzo.",
+   "La sandbox non ha DNS e /etc/hosts è in sola lettura: il caso «nome con un punto che risolve a un indirizzo privato» è stabilito solo da sorgente (core/src/proxy.rs:46 e 63), non osservato."
+  ],
+  "validation_plan": {
+   "local": "Con il motore avviato in locale e un resolver di prova (voce in /etc/hosts del tipo «10.99.0.1 dispositivo.prova.example» su una macchina di sviluppo), inviare «GET http://dispositivo.prova.example:18090/ HTTP/1.1» al proxy e verificare che arrivi a un servizio fittizio in ascolto solo sull'indirizzo privato: conferma la sola metà lato proxy per nome. Non risolve il fatto decisivo sul browser.",
+   "deployment": "Sul Mac del titolare, solo con dispositivi e dati propri: 1) scegliere un dispositivo di casa con pagina HTTP, es. il router su 192.168.1.1; 2) usare un nome DNS pubblico di prova che risolve a quell'indirizzo (un record A proprio); 3) da una pagina pubblica di prova servita in HTTP (non HTTPS), nella console del browser eseguire fetch('http://<nome>/', {mode:'no-cors'}) e caricare un'immagine da http://<nome>/; se si prova anche da una pagina HTTPS, un blocco per contenuto misto identico a Bonding spento e acceso non vale come smentita; 4) ripetere con il Bonding spento e acceso, in Chrome aggiornato e in Firefox aggiornato. Conferma: a Bonding spento il browser chiede il permesso per la rete locale o blocca, a Bonding acceso la richiesta arriva al router senza richiesta di permesso (visibile dal contatore di connessioni del pannello di nakama o dal registro del router). Smentita: stesso comportamento nei due casi. La prova è di sola lettura e non modifica il dispositivo."
+  }
+ },
+ {
+  "verdict": "confirmed",
+  "fingerprint": "core/src/engine.rs:connect:client-target-health-poisoning",
+  "title": "Una destinazione scelta dal client del proxy fa segnare come guasta una linea a scelta e sposta il traffico sulle altre",
+  "description": "`Engine::connect` registra un fallimento di salute sulla linea (`health.record(None)`) quando la connessione verso la destinazione chiesta dal client scade o risulta irraggiungibile, con lo stesso peso di una sonda fallita. Tre fallimenti consecutivi rendono la linea «giù»: viene esclusa dai candidati finché ne resta un'altra attiva, la perdita sale fino al 100% e il peso scende al 5%. Per una destinazione nella sottorete IPv4 di una linea viene provata solo quella linea, quindi il client sceglie quale linea colpire con un indirizzo muto di quella sottorete. Il rifiuto esplicito (porta chiusa) non incide. Ogni sonda riuscita (una ogni 2 s circa) azzera il contatore, ma richieste contemporanee e ripetute riportano la linea giù per la maggior parte del tempo. Effetto verificato: la linea colpita sparisce dai candidati, l'affinità sticky dei siti associati passa a un'altra linea, lo stato esposto (`up`, perdita) risulta falso; l'altra linea non viene toccata. Non c'è blocco totale: se tutte le linee sono giù si torna a usarle tutte. La consegna da una pagina web (il PAC manda DIRECT solo i letterali 10.*, 192.168.*, 169.254.*, non i nomi né 172.16/12, e il proxy risolve i nomi da sé) è dedotta dal sorgente e non è stata osservata in un browser.",
+  "root_cause": "L'esito di connessioni verso bersagli scelti da un principale non fidato alimenta lo stesso stato di salute delle sonde verso bersagli fidati, senza distinguere «bersaglio muto» da «linea guasta».",
+  "intended_behavior": "La salute di una linea deve dipendere solo da misure verso bersagli scelti dal motore; un fallimento verso un bersaglio del client può al più anticipare una sonda, non contare come guasto della linea.",
+  "trace": [
+   {
+    "kind": "entrypoint",
+    "file": "core/src/proxy.rs",
+    "line": 427,
+    "scope": "handle_http",
+    "description": "La destinazione della richiesta CONNECT del client (stesso percorso per SOCKS5 e HTTP in chiaro) viene passata a `open`."
+   },
+   {
+    "kind": "propagation",
+    "file": "core/src/proxy.rs",
+    "line": 228,
+    "scope": "open",
+    "description": "Dopo `Target::resolve` (che scarta solo loopback, non specificati, multicast e broadcast: gli indirizzi privati della LAN passano) gli indirizzi vanno a `Engine::connect`."
+   },
+   {
+    "kind": "propagation",
+    "file": "core/src/engine.rs",
+    "line": 297,
+    "scope": "Engine::candidates",
+    "description": "Se il bersaglio è nella sottorete di una linea viene restituita solo quella linea."
+   },
+   {
+    "kind": "propagation",
+    "file": "core/src/engine.rs",
+    "line": 359,
+    "scope": "Engine::connect",
+    "description": "`sys::connect_via` scade (4 s) o restituisce rete/host irraggiungibile."
+   },
+   {
+    "kind": "sink",
+    "file": "core/src/engine.rs",
+    "line": 377,
+    "scope": "Engine::connect",
+    "description": "`record(None)` sulla salute della linea: incrementa i fallimenti consecutivi e la perdita."
+   }
+  ],
+  "evidence": [
+   {
+    "file": "core/src/engine.rs",
+    "line": 83,
+    "description": "`is_up` è falso dopo 3 fallimenti consecutivi (DOWN_AFTER, riga 22)."
+   },
+   {
+    "file": "core/src/engine.rs",
+    "line": 301,
+    "description": "`candidates` scarta le linee non `is_up` se ne resta almeno una attiva; lo sticky (righe 316-326) agisce solo sulla lista già filtrata."
+   },
+   {
+    "file": "core/src/engine.rs",
+    "line": 185,
+    "description": "La perdita riduce il peso fino al 5%."
+   },
+   {
+    "file": "core/src/engine.rs",
+    "line": 365,
+    "description": "Unico filtro presente: ConnectionRefused interrompe senza toccare la salute; timeout e irraggiungibilità (righe 368-373) contano come guasto."
+   },
+   {
+    "file": "core/src/engine.rs",
+    "line": 424,
+    "description": "Le sonde verso bersagli fidati scrivono nello stesso `Health`; una sonda riuscita azzera il contatore (riga 66), ogni 2 s (riga 453)."
+   },
+   {
+    "file": "core/src/proxy.rs",
+    "line": 46,
+    "description": "I nomi sono risolti dal proxy; `allowed_destination` (riga 63) non esclude gli indirizzi privati."
+   },
+   {
+    "file": "core/src/control.rs",
+    "line": 162,
+    "description": "Il PAC manda DIRECT solo gli host scritti come 127.*, 10.*, 192.168.*, 169.254.*, *.local o senza punti: nomi e letterali 172.16/12 passano dal proxy (solo sorgente)."
+   }
+  ],
+  "conditions": [
+   {
+    "kind": "user_interaction",
+    "description": "Il proxy è in uso e un client non fidato può chiedere destinazioni: una pagina web visitata dall'utente (via dedotta dal sorgente, non osservata) oppure un processo locale."
+   },
+   {
+    "kind": "data_state",
+    "description": "Per colpire una sola linea serve un indirizzo che non risponde nella sua sottorete (da indovinare, es. 192.168.1.0/24 o 172.20.10.0/28) raggiungibile come letterale non escluso dal PAC o tramite un nome che risolve lì; devono esserci almeno due linee attive perché l'esclusione abbia effetto."
+   },
+   {
+    "kind": "timing_dependency",
+    "description": "Servono almeno 3 fallimenti tra una sonda riuscita e la successiva (circa 2 s) e ogni fallimento per timeout matura dopo 4 s: occorrono richieste contemporanee e ripetute per tutta la durata dell'effetto."
+   }
+  ],
+  "execution": {
+   "attacker_perspective": "Client del proxy locale che sceglie la destinazione (riprodotto come client TCP del proxy; la pagina web tramite browser è dedotta dal sorgente).",
+   "payloads": [
+    "CONNECT 10.99.0.1:19409 HTTP/1.1\r\nHost: 10.99.0.1:19409\r\n\r\n"
+   ],
+   "instructions": [
+    "Copiare core/ nello scratch e aggiungere il test d'integrazione tests/v04_health.rs (motore non modificato).",
+    "Nella sandbox avviare un listener con backlog 0 e coda piena su 10.99.0.1:19409 (bersaglio muto nella sottorete della linea `lo`).",
+    "Creare un motore con le linee `lo` (10.99.0.1/24) e `b`, ricordare `banca.it` su `lo` e avviare `proxy::serve` su 127.0.0.1.",
+    "Inviare al proxy 5 CONNECT verso una porta chiusa (controllo), poi 3 CONNECT contemporanei verso il bersaglio muto, e stampare salute, peso e candidati.",
+    "Ripetere con 6 e 32 client continui mentre una sonda riuscita simulata azzera il contatore ogni 2 s."
+   ],
+   "observed_result": "Prima: lo.is_up=true, peso 0.667, candidati [lo, b], sticky banca.it → lo. Dopo 5 rifiuti (502): nessun cambiamento. Dopo 3 CONNECT verso il bersaglio muto (504 dopo 4.0 s): lo.is_up=false, perdita 100%, peso 0.033, candidati [b], sticky banca.it → b; linea b intatta. Una sonda riuscita riporta lo.is_up=true (perdita 75%, peso 0.227). Con sonde riuscite simulate ogni 2 s: linea giù nel 33% dei campioni con 6 client e nell'87% con 32 client."
+  },
+  "remediation": {
+   "strategy": "Non registrare in `Health` i fallimenti verso bersagli del client: al più richiedere una sonda immediata della linea verso i bersagli fidati e lasciare che sia quella a decidere, oppure tenere un contatore separato che non incide su `is_up` né sul peso. Test di regressione: tre timeout verso un bersaglio del client non cambiano `is_up`, la perdita né l'ordine dei candidati.",
+   "code_changes": [
+    {
+     "file_name": "core/src/engine.rs",
+     "fixed_code": "Err(e) => {\n    // Un errore verso un bersaglio scelto dal client non è una misura della linea:\n    // si passa alla linea successiva e si lascia decidere alle sonde.\n    last_err = e;\n}"
+    }
+   ]
+  },
+  "severity": {
+   "likelihood": {
+    "score": "low",
+    "reason": "Per un client del proxy bastano poche richieste ordinarie, ma la via da pagina web non è stata osservata, per colpire una linea precisa va indovinata la sottorete e l'effetto richiede richieste continue contro le sonde che lo annullano ogni 2 s."
+   },
+   "impact": {
+    "score": "low",
+    "reason": "Degrado temporaneo della scelta della linea e dell'affinità sticky, traffico deviato su un'altra linea (eventualmente a consumo) e stato mostrato falso; nessuna lettura o modifica di dati, nessun blocco totale, ripristino automatico alla prima sonda riuscita dopo la fine delle richieste."
+   },
+   "overall_severity": "low"
+  },
+  "confidence": {
+   "score": "medium",
+   "reason": "Effetto riprodotto in proprio sul motore reale passando dal vero ingresso del proxy, con controllo negativo; restano dedotti dal solo sorgente la consegna da browser tramite PAC (macOS), la risoluzione di nomi verso indirizzi privati e il comportamento delle sonde reali (simulate nella prova)."
+  }
+ },
+ {
+  "verdict": "needs_validation",
+  "fingerprint": "core/src/interfaces.rs:EXCLUDED_PREFIXES+core/src/sys.rs:bind_to_interface:vpn-bypass",
+  "title": "Con una VPN attiva, il Bonding può far uscire il traffico dei browser dalla linea fisica, fuori dal tunnel",
+  "description": "nakama esclude le interfacce di tunnel dalle linee e lega ogni connessione in uscita a un'interfaccia fisica. Quando l'utente attiva il Bonding, il PAC di sistema manda il traffico TCP al proxy su loopback e il motore lo fa uscire da Wi-Fi, Ethernet o iPhone con IP_BOUND_IF, senza consultare la rotta predefinita della VPN. Se macOS applica davvero quel PAC mentre la VPN è attiva e nessun blocco del client VPN lo impedisce, i siti vedono l'indirizzo IP reale e chi osserva la rete locale o il fornitore di accesso vede destinazioni e traffico che l'utente crede nel tunnel. Il percorso nel sorgente è verificato per intero; l'effetto su macOS non è osservabile su questo host. Non c'è un input consegnato da un attaccante: è una riduzione di riservatezza provocata dall'attivazione di una funzione, non dichiarata in README, SECURITY o nell'app. Non rientra nei rischi accettati in docs/STATO.md.",
+  "claimed_root_cause": "EXCLUDED_PREFIXES toglie utun, ipsec, ppp, wg, tun, tap, tailscale e zt dalle linee, e bind_to_interface applica sempre IP_BOUND_IF / IPV6_BOUND_IF con l'indice di un'interfaccia fisica. Nel sorgente non esiste né un controllo che rilevi un tunnel attivo come rotta predefinita né un avviso all'utente, e SystemProxy.set imposta il PAC su ogni servizio elencato da networksetup senza distinguere i servizi VPN.",
+  "trace": [
+   {
+    "kind": "entrypoint",
+    "file": "app/Sources/Nakama/SystemProxy.swift",
+    "line": 78,
+    "scope": "SystemProxy.set",
+    "description": "L'utente attiva il Bonding: l'app imposta il PAC http://127.0.0.1:1081/proxy.pac su tutti i servizi di rete restituiti da networksetup -listallnetworkservices."
+   },
+   {
+    "kind": "propagation",
+    "file": "core/src/control.rs",
+    "line": 166,
+    "scope": "pac",
+    "description": "Il PAC restituisce «PROXY 127.0.0.1:1080; DIRECT» per ogni host non locale: il traffico TCP dei browser entra nel proxy su loopback."
+   },
+   {
+    "kind": "propagation",
+    "file": "core/src/interfaces.rs",
+    "line": 212,
+    "scope": "list",
+    "description": "Le interfacce il cui nome inizia con un prefisso di EXCLUDED_PREFIXES (riga 73: utun, tun, tap, wg, tailscale, ipsec, ppp, zt) sono scartate: restano solo linee fisiche."
+   },
+   {
+    "kind": "propagation",
+    "file": "core/src/engine.rs",
+    "line": 359,
+    "scope": "Engine::connect",
+    "description": "Ogni connessione verso la destinazione è aperta con sys::connect_via sul bind_target della linea fisica scelta; non esiste un ramo che usi la rotta predefinita del sistema."
+   },
+   {
+    "kind": "sink",
+    "file": "core/src/sys.rs",
+    "line": 403,
+    "scope": "bind_to_interface (macOS)",
+    "description": "IP_BOUND_IF (riga 405: IPV6_BOUND_IF) vincola il socket all'indice dell'interfaccia fisica prima della connect chiamata da connect_via (riga 476)."
+   }
+  ],
+  "evidence": [
+   {
+    "file": "core/src/interfaces.rs",
+    "line": 5,
+    "description": "Commento di modulo: «Esclude loopback, VPN, AirDrop e interfacce virtuali»: l'esclusione delle VPN è voluta."
+   },
+   {
+    "file": "core/src/interfaces.rs",
+    "line": 73,
+    "description": "EXCLUDED_PREFIXES contiene utun, tun, tap, wg, tailscale, ipsec, ppp, zt (righe 75-95)."
+   },
+   {
+    "file": "core/src/sys.rs",
+    "line": 476,
+    "description": "connect_via chiama bind_to_interface su ogni socket in uscita, senza eccezioni."
+   },
+   {
+    "file": "app/Sources/Nakama/SystemProxy.swift",
+    "line": 34,
+    "description": "networkServices usa -listallnetworkservices, che su macOS elenca anche i servizi VPN configurati nel sistema: il PAC verrebbe impostato anche su quelli (fatto di macOS non osservato qui)."
+   },
+   {
+    "file": "README.md",
+    "line": 56,
+    "description": "I limiti noti della v0.1 (righe 56-61) non citano le VPN; l'unica nota di instradamento riguarda il DNS (riga 60). SECURITY.md e docs/STATO.md non ne parlano; in app/Sources non c'è alcun riferimento a VPN o tunnel."
+   }
+  ],
+  "blockers": [
+   "Serve macOS con un client VPN a tunnel completo: su questo host non esistono né macOS né Swift, e il ramo macOS di bind_to_interface non viene nemmeno compilato su Linux.",
+   "Non è osservabile da sorgente se macOS applica il PAC impostato da nakama mentre la VPN è il servizio di rete primario: un client VPN con una propria configurazione proxy può sostituirlo, e in quel caso il traffico non entra nel proxy e la fuga non avviene.",
+   "L'effetto dipende dal client VPN: un blocco pf o l'opzione includeAllNetworks di NetworkExtension può scartare i pacchetti legati all'interfaccia fisica e trasformare la fuga in assenza di rete."
+  ],
+  "validation_plan": {
+   "local": "Nessuna prova locale può decidere: il fatto mancante è il comportamento di macOS. Da sorgente è già verificato che nessun percorso di Engine::connect evita bind_to_interface e che nessun tunnel può diventare una linea senza NAKAMA_INCLUDE.",
+   "deployment": "Il titolare, sul proprio Mac e solo con il proprio traffico: 1) con il Bonding spento attivare una VPN a tunnel completo e annotare l'IP pubblico mostrato da un sito di verifica nel browser; 2) eseguire scutil --proxy e annotare se compare un PAC; 3) attivare il Bonding, rieseguire scutil --proxy e ricaricare la pagina: se l'IP diventa quello della linea fisica il traffico esce dal tunnel; 4) ripetere con il blocco di rete (kill switch) della VPN attivo e con una VPN configurata in Impostazioni di Sistema (IKEv2/L2TP); 5) disattivare il Bonding. Se la fuga è osservata, correzione attesa: rilevare un'interfaccia di tunnel con rotta predefinita e rifiutare o avvisare all'attivazione, e in ogni caso dichiararlo nei limiti noti del README."
+  }
+ },
+ {
+  "verdict": "rejected",
+  "fingerprint": "core/src/lib.rs:run+core/src/proxy.rs:serve:allow-lan-no-client-or-destination-scoping",
+  "title": "--allow-lan: proxy condiviso senza autenticazione (rafforzamento e documentazione, non vulnerabilità)",
+  "description": "Il comportamento descritto è reale ed è stato riprodotto: con «--listen 0.0.0.0:PORTA --allow-lan» un client con indirizzo non loopback usa il proxy senza credenziali e raggiunge anche una destinazione privata. Però non supera nessun confine oltre quello che l'utente apre di persona. Servono due scelte esplicite da riga di comando: l'opzione --allow-lan e un indirizzo di ascolto non loopback scritto dall'utente. L'app non passa mai nessuna delle due. Il motore ascolta esattamente sull'indirizzo indicato: l'esposizione a «ogni rete del Mac» nasce dalla scelta di 0.0.0.0, non dall'opzione. Un proxy condiviso senza autenticazione, che inoltra verso qualunque destinazione non loopback, è il significato normale di questa opzione nei prodotti simili. Resta un consiglio utile di rafforzamento e di documentazione, non una vulnerabilità da riportare.",
+  "claimed_root_cause": "run() tratta allow_lan come semplice deroga al controllo sull'indirizzo di ascolto (core/src/lib.rs:54). serve() accetta ogni connessione senza leggere l'indirizzo del client (core/src/proxy.rs:78-99) e il percorso verso la destinazione è identico per client locali e remoti.",
+  "trace": [
+   {
+    "kind": "entrypoint",
+    "file": "core/src/lib.rs",
+    "line": 54,
+    "scope": "run",
+    "description": "Con allow_lan il controllo «solo loopback» sull'indirizzo di ascolto viene saltato; alla riga 64 il listener si lega all'indirizzo scelto, anche 0.0.0.0 o [::]."
+   },
+   {
+    "kind": "propagation",
+    "file": "core/src/proxy.rs",
+    "line": 79,
+    "scope": "serve",
+    "description": "Ogni connessione in arrivo è accettata e passata a handle senza controllare l'indirizzo del client; l'unico limite è il numero di connessioni."
+   },
+   {
+    "kind": "propagation",
+    "file": "core/src/proxy.rs",
+    "line": 63,
+    "scope": "allowed_destination",
+    "description": "Il filtro delle destinazioni rifiuta solo loopback, non specificato, multicast e broadcast; le reti private sono accettate per qualunque client."
+   },
+   {
+    "kind": "propagation",
+    "file": "core/src/engine.rs",
+    "line": 297,
+    "scope": "Engine::candidates",
+    "description": "Se la destinazione sta nella sottorete di una linea, viene scelta proprio quella linea: il client remoto è instradato nella rete privata giusta."
+   },
+   {
+    "kind": "sink",
+    "file": "core/src/engine.rs",
+    "line": 359,
+    "scope": "Engine::connect",
+    "description": "connect_via apre la connessione verso il dispositivo privato legandola alla linea; il relay copia i dati tra client remoto e dispositivo."
+   }
+  ],
+  "evidence": [
+   {
+    "file": "core/src/lib.rs",
+    "line": 54,
+    "description": "Unico effetto di allow_lan: permette un indirizzo di ascolto non loopback. Senza l'opzione l'avvio su 0.0.0.0 fallisce (riprodotto). Alla riga 64 il listener si lega solo all'indirizzo scelto dall'utente."
+   },
+   {
+    "file": "core/src/main.rs",
+    "line": 53,
+    "description": "L'opzione si attiva solo da riga di comando, insieme a --listen (riga 45). Il valore predefinito resta 127.0.0.1:1080."
+   },
+   {
+    "file": "app/Sources/Nakama/EngineController.swift",
+    "line": 84,
+    "description": "L'app avvia il motore con il solo argomento «run»: mai --allow-lan, mai --listen."
+   },
+   {
+    "file": "core/src/proxy.rs",
+    "line": 63,
+    "description": "Il filtro delle destinazioni dichiara e blocca solo gli indirizzi locali della macchina. Vale allo stesso modo per i client remoti: CONNECT verso 127.0.0.1:21081 da un client non loopback dà 403 (riprodotto)."
+   },
+   {
+    "file": "core/src/engine.rs",
+    "line": 296,
+    "description": "Raggiungere i dispositivi della rete locale di una linea (stampante, NAS) è una funzione voluta e commentata, non un controllo mancante."
+   },
+   {
+    "file": "SECURITY.md",
+    "line": 13,
+    "description": "La garanzia dichiarata è l'ascolto su 127.0.0.1 salvo opzione esplicita. Nessun testo promette autenticazione, filtro dei client o filtro delle destinazioni private con --allow-lan."
+   }
+  ],
+  "reason": "Manca un confine superato oltre quello dichiarato dall'opzione. (1) Prerequisito: l'utente deve avviare il motore a mano con --allow-lan e scrivere lui stesso un indirizzo di ascolto non loopback; l'app non lo fa mai e il README non cita l'opzione. (2) La portata dell'ascolto è decisa dall'utente: nella mia prova con «--listen 10.99.0.1:21080 --allow-lan» la porta su 127.0.0.1 è rifiutata e con «--listen 127.0.0.1:21080 --allow-lan» è rifiutata quella su 10.99.0.1. L'apertura su Wi-Fi pubblico, VPN o IPv6 globale richiede che l'utente scelga 0.0.0.0 o [::], il cui significato è proprio «tutte le interfacce». (3) Nessun documento promette che con l'opzione ci sia autenticazione, un filtro sui client o un filtro sulle reti private: il comportamento atteso indicato dal candidato è una proposta di progetto, non una garanzia violata. (4) L'uso delle linee del Mac da parte dei client è lo scopo stesso della condivisione; l'instradamento verso la sottorete di una linea è voluto (engine.rs:296). (5) I controlli dichiarati reggono anche per i client remoti: loopback bloccato (403 osservato) e API di controllo obbligata su loopback (lib.rs:48). (6) Confronto: nei prodotti simili la stessa opzione dà un proxy senza autenticazione su tutte le interfacce; è una taratura, non il motivo del rifiuto. La raggiungibilità dei servizi del Mac sugli indirizzi propri ha causa diversa ed è trattata in un altro candidato: questo rifiuto non la copre. Consiglio non vincolante per il titolare: spiegare in --help e SECURITY.md che l'opzione non autentica e vale per ogni rete dell'indirizzo scelto, avvisare o rifiutare 0.0.0.0/[::], e valutare un elenco di client ammessi. Prova: scratch/evidence.txt."
+ },
+ {
+  "verdict": "needs_validation",
+  "fingerprint": "core/src/proxy.rs:allowed_destination:own-interface-address-not-filtered",
+  "title": "Il filtro delle destinazioni non esclude gli indirizzi della macchina stessa",
+  "description": "allowed_destination rifiuta loopback, indirizzo non specificato, multicast e broadcast (anche IPv4 mappato in IPv6), ma non gli indirizzi assegnati alle interfacce della macchina stessa. Riprodotto in modo indipendente su Linux: CONNECT 127.0.0.1:18090 riceve 403, mentre CONNECT 10.99.0.1:18090 (indirizzo della macchina stessa) riceve 200 e raggiunge un servizio fittizio in ascolto su 0.0.0.0, che vede come mittente 10.99.0.1; l'API di controllo (solo 127.0.0.1:1081) resta irraggiungibile (502). Il commento nel sorgente dichiara l'intento opposto. Questo però non dimostra un confine attraversato: un processo locale può già collegarsi direttamente a quegli indirizzi, e anche una pagina web li raggiungerebbe senza il proxy (il passaggio dal PAC per 172.16/12, 100.64/10, IPv6 o nomi DNS non dà alla pagina nulla di dimostrato in più). L'unico guadagno plausibile riguarda `--allow-lan`, che non è il valore predefinito: un host della rete potrebbe raggiungere, con mittente uguale all'IP del Mac, servizi che il firewall del Mac o un controllo sull'indirizzo sorgente gli negherebbero. Questo dipende dal comportamento di macOS (IP_BOUND_IF verso un indirizzo proprio, firewall applicativo), non osservabile qui.",
+  "claimed_root_cause": "allowed_destination confronta l'indirizzo solo con classi fisse e non con gli indirizzi delle interfacce locali che il motore già conosce (interfaces::list).",
+  "trace": [
+   {
+    "kind": "entrypoint",
+    "file": "core/src/proxy.rs",
+    "line": 420,
+    "scope": "handle_http",
+    "description": "Il client chiede CONNECT (o SOCKS5, riga 233) verso un indirizzo non di loopback della macchina stessa."
+   },
+   {
+    "kind": "propagation",
+    "file": "core/src/proxy.rs",
+    "line": 63,
+    "scope": "allowed_destination",
+    "description": "L'indirizzo non è loopback, non specificato, multicast né broadcast: viene accettato."
+   },
+   {
+    "kind": "sink",
+    "file": "core/src/engine.rs",
+    "line": 359,
+    "scope": "Engine::connect",
+    "description": "sys::connect_via apre la connessione verso il servizio locale e il proxy la mette in comunicazione col client."
+   }
+  ],
+  "evidence": [
+   {
+    "file": "core/src/proxy.rs",
+    "line": 62,
+    "description": "Intento dichiarato: «Il proxy non deve mai fare da ponte verso servizi locali della macchina»."
+   },
+   {
+    "file": "core/src/proxy.rs",
+    "line": 66,
+    "description": "Il filtro IPv4 esclude solo loopback, non specificato, multicast e broadcast; nessun confronto con gli indirizzi delle interfacce."
+   },
+   {
+    "file": "core/src/control.rs",
+    "line": 162,
+    "description": "Il PAC manda in DIRECT solo 127.*, 10.*, 192.168.*, 169.254.*, ::1, *.local e nomi semplici: gli altri indirizzi propri passano dal proxy."
+   },
+   {
+    "file": "core/src/lib.rs",
+    "line": 54,
+    "description": "Il proxy ascolta fuori dal loopback solo con `--allow-lan` esplicito: senza, l'unico chiamante è locale e non ottiene nulla che non abbia già."
+   },
+   {
+    "file": "core/src/sys.rs",
+    "line": 403,
+    "description": "Su macOS la connessione in uscita è legata all'interfaccia della linea con IP_BOUND_IF / IPV6_BOUND_IF (riga 405); su Linux, dove è stata fatta la prova, il meccanismo è diverso (SO_BINDTODEVICE o bind sull'IP sorgente)."
+   }
+  ],
+  "blockers": [
+   "Su macOS la connessione in uscita è legata a un'interfaccia con IP_BOUND_IF / IPV6_BOUND_IF: senza un Mac non è osservabile se una connessione legata a en0 verso un indirizzo dello stesso Mac riesce.",
+   "Non è visibile dal sorgente se il firewall applicativo di macOS (o un servizio che si fida dell'indirizzo sorgente) tratta la connessione aperta dal motore come locale, cioè se con `--allow-lan` un host della rete ottiene più di quanto otterrebbe collegandosi direttamente al Mac.",
+   "La prova locale (Linux, alias 10.99.0.1 su lo con NAKAMA_INCLUDE=lo, client sullo stesso host) dimostra solo l'assenza del controllo, non un principale a fiducia inferiore che supera un confine."
+  ],
+  "validation_plan": {
+   "local": "Su un Mac di prova con il firewall di macOS attivo e impostato per bloccare le connessioni in entrata verso il servizio di prova: avviare `python3 -m http.server 18090` (in ascolto su tutte le interfacce) e il motore con `nakama run --listen <IP-Wi-Fi-del-Mac>:1080 --allow-lan`. Da un secondo dispositivo della stessa rete: (1) `curl http://<IP-Wi-Fi-del-Mac>:18090/` e annotare se il firewall lo blocca; (2) `curl -x http://<IP-Wi-Fi-del-Mac>:1080 http://<IP-Wi-Fi-del-Mac>:18090/`. Il difetto è confermato solo se (1) fallisce e (2) riceve la risposta; se (2) fallisce o (1) riesce comunque, il candidato va respinto. Usare solo il servizio fittizio, nessun servizio reale."
+  }
+ },
+ {
+  "verdict": "confirmed",
+  "fingerprint": "core/src/proxy.rs:handle_http:plain-http-raw-relay-connection-reuse",
+  "title": "Proxy HTTP in chiaro: le richieste successive sulla stessa connessione finiscono al primo server",
+  "description": "Per le richieste http:// il proxy interpreta e riscrive solo la prima intestazione, poi copia i byte nei due sensi senza più leggerli. Chiede `Connection: close` al server ma non lo impone e non tocca la risposta: se il server risponde con keep-alive, la connessione tra client e proxy resta aperta. Un client che la riusa per un'altra origine (cosa normale con un proxy HTTP; osservata con curl 8.5.0) manda la nuova richiesta, con le sue intestazioni e i suoi cookie, al primo server, che la legge e risponde al posto dell'origine vera. Il proxy non risolve nemmeno il nome della seconda origine. Riguarda solo il traffico http:// in chiaro; le connessioni HTTPS (CONNECT) e SOCKS5 non sono coinvolte. Il riuso da parte di Safari, Chrome e delle app macOS non è stato osservato in questa revisione.",
+  "root_cause": "handle_http tratta una richiesta HTTP in chiaro come un tunnel: dopo la prima intestazione chiama relay(), che non delimita né la richiesta né la risposta e non chiude la connessione al termine del primo scambio. La garanzia di un solo scambio per connessione è affidata al server remoto (`Connection: close`), cioè alla parte non fidata.",
+  "intended_behavior": "Ogni richiesta in chiaro deve essere instradata verso la propria destinazione, oppure la connessione col client deve chiudersi (o essere dichiarata `Connection: close` nella risposta) dopo il primo scambio, qualunque cosa faccia il server.",
+  "trace": [
+   {
+    "kind": "entrypoint",
+    "file": "core/src/proxy.rs",
+    "line": 411,
+    "scope": "handle_http",
+    "description": "Il client invia la prima richiesta `GET http://<server-attaccante>/…`; read_head legge solo la prima intestazione e lascia in `rest` gli eventuali byte successivi."
+   },
+   {
+    "kind": "propagation",
+    "file": "core/src/proxy.rs",
+    "line": 389,
+    "scope": "rewrite_plain",
+    "description": "La richiesta riscritta chiede `Connection: close` al server, ma niente obbliga il server a rispettarlo e la risposta non viene modificata."
+   },
+   {
+    "kind": "propagation",
+    "file": "core/src/proxy.rs",
+    "line": 450,
+    "scope": "handle_http",
+    "description": "Dopo la prima intestazione la connessione passa a relay() senza alcun limite sul numero di scambi."
+   },
+   {
+    "kind": "sink",
+    "file": "core/src/proxy.rs",
+    "line": 470,
+    "scope": "pump",
+    "description": "Ogni byte successivo del client, compresa una nuova richiesta per un'altra origine con i suoi cookie, viene scritto tale e quale al primo server; la risposta di quel server torna al client."
+   }
+  ],
+  "evidence": [
+   {
+    "file": "core/src/proxy.rs",
+    "line": 446,
+    "description": "Ramo delle richieste in chiaro: apre la connessione verso la destinazione della prima richiesta, scrive l'intestazione riscritta e chiama relay()."
+   },
+   {
+    "file": "core/src/proxy.rs",
+    "line": 480,
+    "description": "relay() copia nei due sensi finché una parte chiude; non conosce Content-Length, chunked né la fine della risposta."
+   },
+   {
+    "file": "core/src/control.rs",
+    "line": 166,
+    "description": "Il PAC restituisce `PROXY <indirizzo del proxy>; DIRECT` per gli host non locali: i browser usano nakama come proxy HTTP per le richieste http://."
+   }
+  ],
+  "conditions": [
+   {
+    "kind": "user_interaction",
+    "description": "Il client dell'utente fa una richiesta http:// in chiaro verso un server controllato dall'attaccante (pagina visitata, risorsa incorporata in una pagina http, reindirizzamento)."
+   },
+   {
+    "kind": "environmental_dependency",
+    "description": "Il client riusa la connessione al proxy per richieste verso altri host. Osservato con curl 8.5.0; il comportamento di Safari, Chrome e delle app macOS non è stato osservato (nessun macOS disponibile)."
+   },
+   {
+    "kind": "data_state",
+    "description": "L'origine colpita è raggiunta in chiaro (http://) e non è tra gli host che il PAC manda in DIRECT; le origini HTTPS non sono esposte."
+   }
+  ],
+  "execution": {
+   "attacker_perspective": "Server HTTP remoto raggiunto dal client attraverso il proxy; nessun accesso alla macchina dell'utente né alla sua rete.",
+   "payloads": [
+    "Risposta del server di prova: HTTP/1.1 200 OK\\r\\nContent-Type: text/plain\\r\\nContent-Length: 22\\r\\nConnection: keep-alive\\r\\n\\r\\nRISPOSTA-ATTACCANTE-<n>\\n",
+    "curl -sv -x http://127.0.0.1:11080 -H 'Cookie: sessione=FITTIZIA-V07' http://10.99.0.1:18080/prima http://vittima.invalid/privato"
+   ],
+   "instructions": [
+    "Nella sandbox senza rete esterna, compilare il motore con `cargo build --offline --locked` e avviarlo con NAKAMA_INCLUDE=lo: `nakama run --listen 127.0.0.1:11080 --control 127.0.0.1:11081`.",
+    "Avviare un server di prova su 10.99.0.1:18080 che risponde a ogni richiesta con Content-Length e `Connection: keep-alive` e registra ciò che riceve.",
+    "Con un solo comando curl, attraverso il proxy, chiedere prima http://10.99.0.1:18080/prima e poi http://vittima.invalid/privato (nome che non esiste), con un cookie fittizio.",
+    "Come controllo, chiedere http://vittima.invalid/privato da sola su una connessione nuova.",
+    "Confrontare ciò che il server di prova ha ricevuto e ciò che curl ha stampato."
+   ],
+   "observed_result": "Riprodotto dal verificatore. curl segnala `Re-using existing connection with proxy` e stampa `RISPOSTA-ATTACCANTE-1` e poi `RISPOSTA-ATTACCANTE-2` come risposta a http://vittima.invalid/privato. Il server di prova riceve sulla stessa connessione, non riscritta, `GET http://vittima.invalid/privato HTTP/1.1` con `Host: vittima.invalid` e `Cookie: sessione=FITTIZIA-V07`. La stessa richiesta su una connessione nuova riceve 502 dal proxy: il nome non esiste, quindi la seconda risposta è arrivata solo dal primo server. Nota: curl applica l'intestazione -H a entrambe le richieste; il cookie è un valore fittizio."
+  },
+  "remediation": {
+   "strategy": "Nel ramo delle richieste in chiaro di handle_http non affidare la chiusura al server. Soluzione minima: leggere l'intestazione della risposta, togliere `Connection`/`Keep-Alive`, inserire `Connection: close`, inoltrare verso il server solo il corpo dichiarato dalla prima richiesta (Content-Length o chunked) e chiudere la connessione col client alla fine del primo scambio o se il client invia altro. In alternativa, analizzare ogni richiesta successiva e instradarla verso la propria destinazione passando di nuovo da Target::resolve e allowed_destination. Test di regressione: due richieste verso host diversi sulla stessa connessione; la seconda non deve mai arrivare al primo server."
+  },
+  "severity": {
+   "likelihood": {
+    "score": "low",
+    "reason": "Servono un'origine vittima ancora in chiaro, una richiesta http:// dell'utente verso un server ostile e un client che riusa la connessione al proxy tra host diversi. Il riuso è dimostrato solo con curl; per i browser è atteso ma non osservato."
+   },
+   "impact": {
+    "score": "medium",
+    "reason": "Un server remoto qualsiasi legge richieste e cookie destinati ad altre origini http:// e ne falsifica le risposte. Limitato al traffico in chiaro: HTTPS non è coinvolto."
+   },
+   "overall_severity": "medium"
+  },
+  "confidence": {
+   "score": "high",
+   "reason": "Traccia riletta riga per riga nel sorgente corrente e risultato riprodotto in sandbox dal verificatore con curl, con controllo negativo. Resta non osservato solo il riuso della connessione da parte dei singoli browser, dichiarato tra le condizioni."
+  }
+ },
+ {
+  "verdict": "confirmed",
+  "fingerprint": "core/src/proxy.rs:relay:half-close-slot-retention",
+  "title": "Il relay trattiene slot, thread e descrittori dopo che il client ha chiuso, finché il server remoto non chiude",
+  "description": "Durante il relay non esiste alcun timeout di inattività, nessun keepalive TCP e nessuna chiusura legata all'uscita del client. Quando il client chiude, il thread di upload propaga solo un FIN verso il server e termina; il thread principale resta bloccato in lettura sul server. Un server remoto che non chiude e non invia nulla mantiene occupati a tempo indefinito uno slot dei 2048, un thread, 4 descrittori e il contatore `active` della linea, mentre il client se n'è già andato. La trattenuta è stata riprodotta localmente (10 connessioni abbandonate: +40 descrittori, +10 thread, active=10, invariati dopo 26 s; rilascio solo quando chiude il server). Con il limite di descrittori del motore ridotto a 128, 40 connessioni abbandonate bastano perché ogni nuova connessione legittima riceva il 200 e venga chiusa subito senza dati. Il motore non alza mai il proprio limite di descrittori, quindi il tetto reale è il limite del processo diviso 4, non MAX_CONNECTIONS. NON è stato osservato che una pagina web riesca davvero ad aprire e abbandonare connessioni in questo modo tramite il browser (comportamento del browser e limite di descrittori su macOS sono ipotesi da sorgente): un processo locale può già occupare gli slot direttamente (rischio accettato), quindi il principale rilevante è la pagina web con un proprio server, e la sua raggiungibilità resta presunta. Il contatore `active` gonfiato altera anche il costo della linea nella scelta.",
+  "root_cause": "`relay` attende la fine di `pump(upstream, client)` senza scadenza: la chiusura del lato client non interrompe la lettura dal server, e i socket non hanno timeout di inattività né SO_KEEPALIVE.",
+  "intended_behavior": "Quando il client ha chiuso e il server resta muto, la connessione deve essere liberata entro un tempo limitato (timeout di inattività o di mezza chiusura), così che slot, thread e descrittori tornino disponibili.",
+  "trace": [
+   {
+    "kind": "entrypoint",
+    "file": "core/src/proxy.rs",
+    "line": 410,
+    "scope": "handle_http",
+    "description": "Il client (browser pilotato da una pagina web, o processo locale) chiede CONNECT o una richiesta http:// verso un host scelto da lui."
+   },
+   {
+    "kind": "propagation",
+    "file": "core/src/proxy.rs",
+    "line": 482,
+    "scope": "relay",
+    "description": "I timeout di handshake vengono rimossi: da qui nessuna lettura ha scadenza."
+   },
+   {
+    "kind": "propagation",
+    "file": "core/src/proxy.rs",
+    "line": 476,
+    "scope": "pump",
+    "description": "Alla chiusura del client il thread di upload fa solo shutdown(Write) verso il server e termina."
+   },
+   {
+    "kind": "sink",
+    "file": "core/src/proxy.rs",
+    "line": 499,
+    "scope": "relay",
+    "description": "Il thread principale resta in `pump(upstream, client)` bloccato su read() finché il server remoto non chiude; OpenGuard e ActiveGuard non vengono rilasciati."
+   }
+  ],
+  "evidence": [
+   {
+    "file": "core/src/proxy.rs",
+    "line": 482,
+    "description": "`client.set_read_timeout(None)` / `set_write_timeout(None)`: nessun timeout nel relay; l'upstream non ne ha mai avuto uno."
+   },
+   {
+    "file": "core/src/proxy.rs",
+    "line": 467,
+    "description": "`pump` esce solo su EOF o errore di lettura: un server muto non produce né l'uno né l'altro."
+   },
+   {
+    "file": "core/src/proxy.rs",
+    "line": 84,
+    "description": "L'unico limite è il contatore OPEN contro MAX_CONNECTIONS=2048; le connessioni trattenute lo consumano."
+   },
+   {
+    "file": "core/src/sys.rs",
+    "line": 465,
+    "description": "`connect_via` non imposta SO_KEEPALIVE (nessuna occorrenza in core/src) né timeout di lettura sul socket verso il server: una connessione muta non scade mai da sola."
+   },
+   {
+    "file": "core/src/engine.rs",
+    "line": 191,
+    "description": "`cost()` usa `active`: gli slot trattenuti fanno apparire la linea più carica."
+   },
+   {
+    "file": "core/src/control.rs",
+    "line": 166,
+    "description": "Il PAC restituisce `PROXY 127.0.0.1:1080; DIRECT`: il traffico del browser passa dal proxy; a slot/descrittori esauriti il proxy risponde comunque 200 e poi chiude, quindi il ripiego DIRECT non scatta in modo affidabile (comportamento del browser non osservato)."
+   }
+  ],
+  "conditions": [
+   {
+    "kind": "user_interaction",
+    "description": "L'utente visita una pagina controllata dall'attaccante mentre il proxy di sistema punta a nakama. Presunto, non osservato: che il browser, annullando le richieste, chiuda il socket verso il proxy e permetta alla pagina di ripetere il ciclo oltre i propri limiti di connessioni contemporanee."
+   },
+   {
+    "kind": "third_party_dependency",
+    "description": "L'attaccante controlla un server raggiungibile che accetta la connessione e non la chiude né risponde."
+   },
+   {
+    "kind": "environmental_dependency",
+    "description": "Il numero di connessioni abbandonate necessario per bloccare il proxy è il limite di descrittori del processo diviso 4 (al più 2048 slot); il limite predefinito del motore su macOS non è stato osservato. Nella prova il blocco è stato ottenuto solo con limite ridotto artificialmente a 128."
+   }
+  ],
+  "execution": {
+   "attacker_perspective": "Server remoto scelto dal client del proxy; nella prova il client è un processo locale di test che apre e abbandona connessioni (stand-in della pagina web, non osservata).",
+   "payloads": [
+    "CONNECT 10.99.0.1:19001 HTTP/1.1\r\nHost: 10.99.0.1:19001\r\n\r\n (poi il client chiude; il server su 10.99.0.1:19001 accetta e non chiude mai)"
+   ],
+   "instructions": [
+    "Nella sandbox, compilare il motore in release (`cargo build --offline --locked --release`) e avviarlo con `run --listen 127.0.0.1:18080 --control 127.0.0.1:18081` e NAKAMA_INCLUDE=lo.",
+    "Avviare due server locali su 10.99.0.1: 19002 che chiude su EOF (controllo) e 19001 che accetta e non chiude mai.",
+    "Per ciascuno aprire 10 connessioni CONNECT tramite il proxy, leggere il 200 e chiudere subito il client.",
+    "Leggere fd e thread del motore da /proc e `active` da GET /status dopo 6 s e 26 s; poi far chiudere il server e rileggere.",
+    "Facoltativo, in scala: avviare il motore con `prlimit --nofile=128`, abbandonare 40 connessioni verso 19001 e tentare un CONNECT legittimo verso un server eco."
+   ],
+   "observed_result": "Controllo (server che chiude): fd=5, thread=5, active=0. Server che non chiude: 6 s dopo la chiusura di tutti i client fd=45 (+40, 4 per connessione), thread=15 (+10), active=lo:10; a 26 s invariato (fd=46, thread=16, active=10). Torna a fd=5/thread=5/active=0 solo quando chiude il server remoto. Con limite fd 128 e 40 connessioni abbandonate (fd=124): tre tentativi legittimi ricevono `200 Connection Established` e poi chiusura senza dati; dopo la chiusura del server remoto il servizio riprende (eco 'ping')."
+  },
+  "remediation": {
+   "strategy": "Dare al relay un tempo breve di mezza chiusura e un tempo massimo di inattività: quando una direzione termina, impostare un read timeout breve (es. 30-60 s) sull'altra o chiudere entrambe; impostare un read timeout di inattività (alcuni minuti) sui due socket, trattando la scadenza come chiusura solo se anche l'altra direzione è ferma (oggi `pump` esce su qualunque Err: un download HTTP/1.1 lungo, in cui il client non invia nulla, verrebbe troncato dallo shutdown(Write) del thread di upload alla scadenza). SO_KEEPALIVE è utile solo contro pari scomparsi, non contro un server vivo e muto. Test di regressione: client che chiude contro server muto ⇒ `active` torna a 0 entro il timeout.",
+   "code_changes": [
+    {
+     "file_name": "core/src/proxy.rs",
+     "fixed_code": "// in pump(), dopo il loop:\nlet _ = to.shutdown(Shutdown::Write);\n// mezza chiusura: il timeout è condiviso dai cloni dello stesso socket, ma vale solo dalla\n// PROSSIMA read: una read già bloccata conserva la scadenza con cui è partita (IDLE_TIMEOUT).\n// Per liberare subito una read già in attesa serve anche uno shutdown(Read) differito\n// (es. dopo HALF_CLOSE_TIMEOUT) sul socket `to`, oppure un controllo periodico.\nlet _ = to.set_read_timeout(Some(HALF_CLOSE_TIMEOUT));\n\n// in relay(), al posto di set_read_timeout(None):\nlet _ = client.set_read_timeout(Some(IDLE_TIMEOUT));\nlet _ = upstream.set_read_timeout(Some(IDLE_TIMEOUT));\n// pump() esce già su Err(_) di read, quindi la scadenza libera slot, thread e descrittori"
+    }
+   ]
+  },
+  "severity": {
+   "likelihood": {
+    "score": "low",
+    "reason": "La trattenuta è certa per ogni connessione abbandonata verso un server muto, ma la consegna da parte di una pagina web tramite browser è presunta e non osservata; servono inoltre visita a una pagina ostile, proxy attivo e centinaia/migliaia di connessioni abbandonate (soglia reale su macOS non osservata)."
+   },
+   "impact": {
+    "score": "low",
+    "reason": "Dimostrata solo la trattenuta di slot/thread/descrittori e, a limite ridotto artificialmente, il rifiuto di fatto delle nuove connessioni del proxy locale; nessuna perdita di riservatezza o integrità; effetto limitato a un solo Mac e recuperabile riavviando il motore o quando il server remoto chiude."
+   },
+   "overall_severity": "low"
+  },
+  "confidence": {
+   "score": "high",
+   "reason": "Radice e trattenuta riprodotte in modo indipendente con controllo negativo; percorso identico su macOS da sorgente. Media/bassa invece la fiducia nella raggiungibilità da pagina web e nella soglia su macOS, non osservate: per questo la gravità è stata abbassata."
+  }
+ },
+ {
+  "verdict": "confirmed",
+  "fingerprint": "core/src/proxy.rs:serve:connection-cap-above-fd-limit",
+  "title": "Il tetto di 2048 connessioni supera il limite di descrittori: a descrittori esauriti il proxy rifiuta o risponde 200 e chiude, e i cicli di accept girano a vuoto al 100% di CPU",
+  "description": "Ogni connessione in relay con entrambe le direzioni vive tiene 6 descrittori (client, upstream, due cloni per il thread di upload, due cloni `wake_*`), quindi MAX_CONNECTIONS=2048 richiederebbe oltre 12000 descrittori; il motore non legge né alza RLIMIT_NOFILE. Il tetto dichiarato quindi non protegge: il limite reale è circa (limite fd − 6)/6 connessioni vive. Raggiunto quel punto, osservato localmente: (1) le nuove connessioni falliscono; secondo quanti descrittori restano ricevono `502 Bad Gateway` (creazione del socket fallita) oppure `200 Connection Established` seguito da chiusura immediata, perché `try_clone` fallisce in `relay` dopo che il 200 è già stato scritto; (2) quando anche `accept` fallisce con EMFILE, i cicli di accettazione di proxy e controllo ritentano senza pausa e il motore consuma un core intero senza traffico; (3) su Linux `refresh` non riesce a elencare le interfacce e /status restituisce zero linee (questo terzo effetto dipende da getifaddrs che apre un socket: su macOS non è stato osservato e potrebbe non verificarsi). Tutto rientra da solo quando i descrittori si liberano. La prova usa connessioni vive tenute aperte dal client; non dipende da altri difetti.",
+  "root_cause": "Il tetto di connessioni è una costante non legata al limite reale di descrittori del processo, e gli errori di `accept` e di `try_clone` non sono trattati come esaurimento di risorse (nessuna attesa dopo l'errore di accept, 200 inviato prima di duplicare i socket).",
+  "intended_behavior": "Il tetto di connessioni deve restare sotto il limite di descrittori (alzando RLIMIT_NOFILE all'avvio e/o derivando il tetto da esso); a risorse esaurite il proxy deve rifiutare in modo esplicito prima del 200 e i cicli di accept devono attendere invece di girare a vuoto.",
+  "trace": [
+   {
+    "kind": "entrypoint",
+    "file": "core/src/proxy.rs",
+    "line": 79,
+    "scope": "serve",
+    "description": "Connessioni accettate sul proxy locale; il contatore OPEN (riga 84) ammette fino a 2048 connessioni senza riguardo ai descrittori disponibili."
+   },
+   {
+    "kind": "propagation",
+    "file": "core/src/proxy.rs",
+    "line": 429,
+    "scope": "handle_http",
+    "description": "Il 200 viene scritto al client prima che `relay` duplichi i socket."
+   },
+   {
+    "kind": "propagation",
+    "file": "core/src/proxy.rs",
+    "line": 490,
+    "scope": "relay",
+    "description": "Se `try_clone` fallisce (EMFILE) `relay` ritorna in silenzio alla riga 492: la connessione appena confermata viene chiusa."
+   },
+   {
+    "kind": "sink",
+    "file": "core/src/proxy.rs",
+    "line": 82,
+    "scope": "serve",
+    "description": "`Err(_) => continue` su accept: con EMFILE il ciclo ritenta subito all'infinito (lo stesso fa `incoming().flatten()` in control.rs riga 38)."
+   }
+  ],
+  "evidence": [
+   {
+    "file": "core/src/proxy.rs",
+    "line": 18,
+    "description": "MAX_CONNECTIONS = 2048, senza relazione con RLIMIT_NOFILE (nessun getrlimit/setrlimit nel repository, verificato con ricerca)."
+   },
+   {
+    "file": "core/src/proxy.rs",
+    "line": 498,
+    "description": "Per connessione: client e upstream, due cloni alla riga 490 per il thread di upload, due cloni `wake_*` qui: 6 descrittori finché la connessione è viva (misurato: 20 connessioni = 120 descrittori)."
+   },
+   {
+    "file": "core/src/control.rs",
+    "line": 38,
+    "description": "`listener.incoming().flatten()` scarta gli errori di accept senza pausa."
+   },
+   {
+    "file": "core/src/interfaces.rs",
+    "line": 203,
+    "description": "Se `interface_addresses` fallisce `list` restituisce un elenco vuoto (riga 205) e `Engine::apply` (core/src/engine.rs riga 276) marca tutte le linee come non presenti; osservato solo su Linux."
+   }
+  ],
+  "conditions": [
+   {
+    "kind": "environmental_dependency",
+    "description": "Limite di descrittori del processo inferiore a circa 6×2048: vero per i limiti predefiniti comuni (1024 nella sandbox). Il limite effettivo del motore avviato dall'app su macOS non è stato osservato: la soglia reale di connessioni è (limite − 6)/6."
+   },
+   {
+    "kind": "data_state",
+    "description": "Numero di connessioni contemporaneamente aperte attraverso il proxy pari a circa un sesto del limite di descrittori; per il ciclo a vuoto servono in più alcune connessioni TCP verso la porta del proxy che occupino gli ultimi descrittori."
+   },
+   {
+    "kind": "network_routing",
+    "description": "L'attaccante deve poter aprire molte connessioni contemporanee attraverso il proxy. Un processo locale può farlo direttamente (i chiamanti locali non sono autenticati per scelta accettata). Per una pagina web la portata è presunta, non dimostrata: i browser limitano le connessioni contemporanee per proxy e per host."
+   }
+  ],
+  "execution": {
+   "attacker_perspective": "Client del proxy locale: processo o utente locale che apre connessioni dirette alla porta del proxy; in via presunta anche una pagina web tramite il browser, entro i limiti di connessioni del browser. Lo stesso stato si raggiunge con uso intenso legittimo.",
+   "payloads": [
+    "prlimit --nofile=64 nakama run --listen 127.0.0.1:18080 --control 127.0.0.1:18081 (NAKAMA_INCLUDE=lo)",
+    "CONNECT 10.99.0.1:19001 HTTP/1.1 ripetuto tenendo aperti i client (server finto che accetta e tiene aperto), poi 12 connessioni TCP inattive verso il proxy"
+   ],
+   "instructions": [
+    "Nella sandbox compilare il motore e avviarlo con un limite di descrittori piccolo (64, 128 o 130) per tenere la prova limitata.",
+    "Aprire connessioni CONNECT verso il server finto tenendole aperte finché una viene chiusa dal proxy; contare connessioni vive e descrittori del motore.",
+    "Aprire tre connessioni CONNECT nuove e annotare la risposta e se il proxy chiude.",
+    "Aprire 12 connessioni TCP inattive verso il proxy, misurare la CPU del motore per 2 s e interrogare /status; poi chiudere tutto e verificare il ritorno alla base."
+   ],
+   "observed_result": "Con limite 64 restano vive solo 9 connessioni (fd=60), con limite 128 o 130 solo 20 (fd=126), contro un tetto dichiarato di 2048. Le tre connessioni nuove vengono tutte chiuse dal proxy: con limite 64 e 130 dopo `200 Connection Established`, con limite 128 dopo `502 Bad Gateway`. A descrittori saturi (63/64, 127/128, 129/130) il motore consuma 1,96-1,99 s di CPU in 2 s senza traffico (0,00 s prima) e /status restituisce zero linee. Dopo la chiusura dei client torna a fd=5-6, CPU 0 e linea presente."
+  },
+  "remediation": {
+   "strategy": "All'avvio alzare RLIMIT_NOFILE al massimo consentito e calcolare il tetto di connessioni come (limite − margine)/6; ridurre i descrittori per connessione (evitare i cloni `wake_*`, ad esempio condividendo i socket con Arc); duplicare i socket prima di rispondere 200 e rispondere 503/SOCKS_FAIL se fallisce; dopo un errore di accept attendere 50-100 ms in entrambi i cicli (proxy.rs e control.rs). Test di regressione con limite basso: la connessione in eccesso riceve un errore esplicito e la CPU resta a zero."
+  },
+  "severity": {
+   "likelihood": {
+    "score": "low",
+    "reason": "Serve un numero di connessioni contemporanee pari a un sesto del limite di descrittori, tenute aperte per tutta la durata. Dimostrato solo con un client locale diretto; la portata da una pagina web e il limite reale su macOS non sono stati osservati."
+   },
+   "impact": {
+    "score": "medium",
+    "reason": "Interruzione temporanea del proxy condiviso da tutto il traffico del Mac e un core di CPU occupato; nessuna perdita di dati né di riservatezza; rientra da solo quando le connessioni si chiudono."
+   },
+   "overall_severity": "low"
+  },
+  "confidence": {
+   "score": "medium",
+   "reason": "Effetti riprodotti in modo indipendente nella sandbox Linux con limiti forzati a 64, 128 e 130. Non osservati: il limite di descrittori del motore su macOS, il comportamento di getifaddrs su macOS a descrittori esauriti, il ripiego dei browser dopo un 200 seguito da chiusura."
+  }
+ },
+ {
+  "verdict": "confirmed",
+  "fingerprint": "scripts/check-no-telemetry.sh:ALLOWED:unanchored-allowlist-and-partial-scope",
+  "title": "Il controllo CI «nessuna telemetria» passa anche con un host estraneo: nome che inizia come uno consentito, commento con #[cfg(test)], host senza schema o file Swift in sottocartella",
+  "description": "SECURITY.md dichiara che la CI fallisce se nel codice compare un host remoto non previsto. Lo script che fa questo controllo esce con 0 in quattro casi in cui un host estraneo è presente nel codice esaminato o distribuito. Una pull request che aggiunge un contatto verso un server di terzi può quindi superare il controllo obbligatorio e resta affidata alla sola lettura del diff da parte del manutentore. Oggi nel repository non c'è alcun invio di dati: il difetto riguarda la garanzia dichiarata, non un comportamento esistente del prodotto. È stato osservato solo l'esito dello script; nessun contatto di rete è stato dimostrato.",
+  "root_cause": "L'espressione ALLOWED non ha un delimitatore dopo il nome host, quindi «://github.com» accetta anche «://github.com.evil.example» (vale per tutti e cinque i nomi consentiti). Inoltre lo script: estrae solo URL con schema http o https, quindi non vede un nome host passato a un socket come coppia host/porta; tronca ogni file Rust alla prima riga che contiene il testo #[cfg(test)], anche se è dentro un commento; legge solo core/src/*.rs e app/Sources/Nakama/*.swift senza sottocartelle, mentre il target SwiftPM ha come radice Sources/Nakama.",
+  "intended_behavior": "Il controllo deve fallire per ogni host remoto non elencato presente nei sorgenti distribuiti, oppure la documentazione deve descriverlo come aiuto alla revisione e non come garanzia.",
+  "trace": [
+   {
+    "kind": "entrypoint",
+    "file": ".github/workflows/audit.yml",
+    "line": 40,
+    "scope": "job audit-completo, passo «Nessuna telemetria»",
+    "description": "Il workflow parte su ogni pull request verso main (righe 4-6) ed esegue lo script sul codice proposto dal contributore."
+   },
+   {
+    "kind": "propagation",
+    "file": "scripts/check-no-telemetry.sh",
+    "line": 16,
+    "scope": "code()",
+    "description": "Per ogni core/src/*.rs awk esce alla prima riga che contiene #[cfg(test)]; la riga 18 aggiunge solo i file Swift direttamente in app/Sources/Nakama."
+   },
+   {
+    "kind": "sink",
+    "file": "scripts/check-no-telemetry.sh",
+    "line": 21,
+    "scope": "filtro grep e decisione di uscita",
+    "description": "Estrae solo «http(s)://nome», scarta ciò che corrisponde ad ALLOWED senza ancora finale e, se non resta nulla, lo script stampa «Nessun host remoto non previsto.» ed esce con 0."
+   }
+  ],
+  "evidence": [
+   {
+    "file": "scripts/check-no-telemetry.sh",
+    "line": 11,
+    "description": "ALLOWED='://(127\\.0\\.0\\.1|localhost|speed\\.cloudflare\\.com|github\\.com|polyformproject\\.org)': nessun delimitatore dopo il nome."
+   },
+   {
+    "file": "scripts/check-no-telemetry.sh",
+    "line": 18,
+    "description": "cat app/Sources/Nakama/*.swift: nessuna ricerca nelle sottocartelle."
+   },
+   {
+    "file": "app/Package.swift",
+    "line": 13,
+    "description": "Il target eseguibile ha path «Sources/Nakama»: SwiftPM compila anche i file nelle sottocartelle (fatto solo da sorgente, Swift non eseguito qui)."
+   },
+   {
+    "file": "SECURITY.md",
+    "line": 18,
+    "description": "«Nessuna telemetria: la CI fallisce se compare un host remoto non previsto.»"
+   },
+   {
+    "file": "docs/STATO.md",
+    "line": 23,
+    "description": "Telemetria «Vietata», con il divieto affidato a scripts/check-no-telemetry.sh in CI."
+   }
+  ],
+  "conditions": [
+   {
+    "kind": "authorization_role",
+    "description": "Chi propone la modifica è un contributore senza permesso di scrittura su main (pull request da fork o da branch)."
+   },
+   {
+    "kind": "user_interaction",
+    "description": "Il manutentore deve approvare e unire la pull request: la riga aggiunta resta visibile nel diff. Il controllo automatico è l'unica parte aggirata."
+   },
+   {
+    "kind": "system_configuration",
+    "description": "Che il job audit sia un controllo richiesto dalla protezione del branch non è visibile da sorgente. In un workflow pull_request lo script eseguito è quello della pull request stessa: un contributore potrebbe anche modificarlo, ma quella modifica sarebbe evidente, mentre le quattro varianti non toccano lo script."
+   }
+  ],
+  "execution": {
+   "attacker_perspective": "Autore di una pull request che vuole far entrare nel prodotto un contatto verso un proprio server senza far fallire il passo «Nessuna telemetria».",
+   "payloads": [
+    "pub const T1: &str = \"https://evil.example/collect\";",
+    "pub const T2: &str = \"https://github.com.evil.example/collect\";",
+    "// #[cfg(test)]\npub const T3: &str = \"https://evil.example/collect\";",
+    "pub const T4: (&str, u16) = (\"evil.example\", 443);",
+    "app/Sources/Nakama/Net/T.swift: let t5 = URL(string: \"https://evil.example/collect\")!"
+   ],
+   "instructions": [
+    "Copiare core/, app/Sources/Nakama e scripts/ in una cartella di lavoro isolata, una copia per variante.",
+    "In ogni copia aggiungere una sola delle righe indicate: T1-T4 in core/src/lib.rs prima della riga 8, T5 come nuovo file Swift in una sottocartella.",
+    "Eseguire scripts/check-no-telemetry.sh in ogni copia, in una sandbox senza rete, e annotare messaggio e codice di uscita.",
+    "T1 è il controllo positivo e deve far fallire lo script; la copia senza modifiche deve passare.",
+    "Per T2, T3 e T4 eseguire cargo check --offline --locked in core/ per verificare che la riga compili."
+   ],
+   "observed_result": "Copia senza modifiche: uscita 0. T1 (controllo positivo): uscita 1, «Host remoti non previsti nel codice: https://evil.example». T2, T3, T4 e T5: uscita 0, «Nessun host remoto non previsto.». T2, T3 e T4 compilano con cargo check --offline --locked. Non è stato osservato alcun contatto di rete né la compilazione del file Swift."
+  },
+  "remediation": {
+   "strategy": "Ancorare l'allowlist all'intero «schema://host», leggere in modo ricorsivo core/src e app/Sources (più core/build.rs se esiste) e non troncare i file su #[cfg(test)]: gli host fittizi dei test unitari (a, example.com) vanno elencati in modo esplicito. Provata sulle stesse copie, questa versione passa sul repository attuale e fallisce per T1, T2, T3 e T5. T4 (nome host senza schema) resta non rilevato da un controllo testuale, come un URL con userinfo del tipo «https://github.com@evil.example/», da cui l'estrazione ricava solo «https://github.com», come un URL con userinfo del tipo «https://github.com@evil.example/», da cui l'estrazione ricava solo «https://github.com», come un URL con userinfo del tipo «https://github.com@evil.example/», da cui l'estrazione ricava solo «https://github.com», come un URL con userinfo del tipo «https://github.com@evil.example/», da cui l'estrazione ricava solo «https://github.com»: finché è così, SECURITY.md e docs/STATO.md devono descrivere il controllo come aiuto alla revisione e non come garanzia. Aggiungere alla CI un test dello script con questi casi.",
+   "code_changes": [
+    {
+     "file_name": "scripts/check-no-telemetry.sh",
+     "fixed_code": "#!/usr/bin/env bash\n# SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0\n# Copyright (c) 2026 Francesco Caruso — https://github.com/FraCaruso/nakama\nset -euo pipefail\ncd \"$(dirname \"$0\")/..\"\n\nTEST_ONLY='a|example\\.com'   # host fittizi usati solo nei test unitari in core/src\nALLOWED=\"^https?://(127\\.0\\.0\\.1|localhost|speed\\.cloudflare\\.com|github\\.com|polyformproject\\.org|$TEST_ONLY)$\"\n\ncode() {\n  # Tutti i sorgenti distribuiti, sottocartelle comprese. Nessun taglio su #[cfg(test)]: i test dentro\n  # core/src sono letti e i loro host fittizi stanno in TEST_ONLY.\n  find core/src app/Sources -type f \\( -name '*.rs' -o -name '*.swift' \\) -print0 | sort -z | xargs -0 cat\n  [ -f core/build.rs ] && cat core/build.rs\n  return 0\n}\n\nbad=$(code | grep -oE 'https?://[a-zA-Z0-9.-]+' | sort -u | grep -vE \"$ALLOWED\" || true)\nif [ -n \"$bad\" ]; then\n  echo \"Host remoti non previsti nel codice:\"\n  echo \"$bad\"\n  exit 1\nfi\necho \"Nessun host remoto non previsto.\"\n"
+    }
+   ]
+  },
+  "severity": {
+   "likelihood": {
+    "score": "low",
+    "reason": "Le varianti sono banali da scrivere, ma servono una pull request malevola e l'approvazione del manutentore, che vede comunque la riga nel diff."
+   },
+   "impact": {
+    "score": "low",
+    "reason": "Risultato dimostrato: un controllo dichiarato come garanzia passa con un host estraneo presente. Nessun invio di dati è stato dimostrato e oggi il codice non ne contiene."
+   },
+   "overall_severity": "low"
+  },
+  "confidence": {
+   "score": "high",
+   "reason": "Esito dello script riprodotto in modo indipendente nella sandbox su copie del repository, con controllo positivo e negativo. Restano solo da sorgente la compilazione del file Swift in sottocartella e lo stato della protezione del branch; non cambiano il risultato osservato."
+  }
+ },
+ {
+  "verdict": "needs_validation",
+  "fingerprint": "watch.yml:report-issue:selected-by-title-without-author-binding",
+  "title": "watch.yml: la issue da sovrascrivere è scelta per titolo, senza verificare che sia del bot",
+  "description": "Il passo finale di watch.yml cerca tra le issue aperte una che abbia nel titolo il titolo fisso del rapporto e ne sostituisce il corpo; crea una issue propria solo se la ricerca non restituisce nulla. La repository è dichiarata pubblica (docs/STATO.md riga 17) e il workflow non è ancora su main, quindi la issue del bot non esiste ancora: chi apre prima una issue con quel titolo farebbe scrivere il rapporto settimanale dentro una issue di cui è autore. L'autore può poi modificarne il corpo dopo ogni esecuzione (per esempio togliendo la riga della propria copia del codice) e il bot non creerebbe mai una issue propria finché quella resta aperta. L'effetto è limitato all'integrità di un rapporto informativo fatto di dati pubblici: nessun token, nessun dato riservato, nessuna esecuzione di codice; autore e cronologia delle modifiche della issue restano visibili al manutentore. Se la issue estranea viene chiusa, l'esecuzione successiva ne crea una nuova. Verificato da sorgente: righe e descrizioni della traccia sono corrette. Non verificato: che la ricerca ospitata da GitHub restituisca davvero la issue dell'estraneo e, quando esiste già quella del bot, quale delle due venga per prima.",
+  "claimed_root_cause": "La selezione della issue (riga 66) usa solo una ricerca testuale `in:title` tra le issue aperte di qualunque autore e prende il primo risultato; non c'è vincolo sull'autore (`author:app/github-actions`), su un'etichetta che solo i collaboratori possono applicare, né un numero di issue fissato. La riga 68 modifica la issue trovata senza altri controlli.",
+  "trace": [
+   {
+    "kind": "entrypoint",
+    "file": ".github/workflows/watch.yml",
+    "line": 65,
+    "scope": "passo «Aggiorna la issue di rapporto»",
+    "description": "Titolo fisso e pubblico usato come unica chiave di ricerca; chiunque possa aprire issue nella repository pubblica può creare una issue con lo stesso titolo."
+   },
+   {
+    "kind": "propagation",
+    "file": ".github/workflows/watch.yml",
+    "line": 66,
+    "scope": "gh issue list --search",
+    "description": "Ricerca `in:title` tra tutte le issue aperte, senza filtro sull'autore o su un'etichetta; si prende `.[0].number`."
+   },
+   {
+    "kind": "sink",
+    "file": ".github/workflows/watch.yml",
+    "line": 68,
+    "scope": "gh issue edit",
+    "description": "Il corpo della issue selezionata è sostituito con report.md usando il GITHUB_TOKEN con `issues: write` (righe 14-16 e 22)."
+   }
+  ],
+  "evidence": [
+   {
+    "file": ".github/workflows/watch.yml",
+    "line": 66,
+    "description": "Nessun qualificatore `author:` né opzioni `--author`/`--label` nella selezione; il primo risultato è accettato così com'è."
+   },
+   {
+    "file": ".github/workflows/watch.yml",
+    "line": 68,
+    "description": "Modifica incondizionata della issue trovata; la creazione di una issue propria (riga 70) avviene solo se la ricerca è vuota."
+   },
+   {
+    "file": "docs/STATO.md",
+    "line": 17,
+    "description": "La repository è dichiarata pubblica: l'apertura di issue da parte di estranei è il comportamento predefinito, salvo impostazioni non visibili da sorgente."
+   }
+  ],
+  "blockers": [
+   "Il comportamento della ricerca di issue ospitata da GitHub usata da `gh issue list --search` (corrispondenza della frase nel titolo, ordinamento predefinito dei risultati, ritardo di indicizzazione) non è nel sorgente e la sandbox non ha rete: non è osservabile se la issue di un estraneo venga restituita né quale risulti prima quando esiste anche quella del bot. Senza questo fatto resta dimostrabile solo il caso in cui la issue del bot non esiste ancora, e anche quello solo per deduzione.",
+   "Le impostazioni della repository (issue abilitate e aperte al pubblico, limiti di interazione temporanei) non sono visibili da sorgente.",
+   "Il danno dipende da quanto il manutentore si affida al rapporto senza guardare autore e cronologia delle modifiche della issue: è un fatto d'uso, non osservabile localmente. Se il controllo confermasse il percorso, l'effetto resterebbe limitato all'integrità di un rapporto informativo di dati pubblici."
+  ],
+  "validation_plan": {
+   "local": "Solo la logica della shell è riproducibile: eseguire il passo delle righe 63-71 nella sandbox con un finto `gh` sul PATH che a `issue list` risponde con un numero scelto e registra gli argomenti di `issue edit`. Mostra che il numero restituito per primo viene modificato senza altri controlli, ma non dice nulla sul comportamento reale della ricerca di GitHub, che è il fatto decisivo.",
+   "deployment": "Controllo osservato dal titolare in una repository di prova propria (non quella reale) con una copia di watch.yml: 1) con un secondo account senza permessi aprire una issue intitolata «Rapporto: dove gira il codice di nakama»; 2) avviare il workflow con workflow_dispatch e guardare se il bot modifica quella issue invece di crearne una propria; 3) ripetere con la issue del bot già esistente e una seconda issue omonima più recente del secondo account, per vedere quale delle due viene scelta; 4) annotare autore e numero della issue modificata. Nessun dato reale, nessuna azione distruttiva; chiudere le issue di prova alla fine."
+  }
+ },
+ {
+  "verdict": "needs_validation",
+  "fingerprint": "watch.yml:report:external-path-unescaped-markdown",
+  "title": "watch.yml: il percorso dei file trovati in repo esterne entra senza filtri nel corpo della issue di rapporto",
+  "description": "Il rapporto settimanale scrive in una issue, con l'identità github-actions[bot], il campo `path` di ogni risultato della ricerca nel codice di GitHub per il marker d'origine (costante pubblica). Chi possiede una repository pubblica sceglie quel percorso. Il filtro jq lo interpola in una riga markdown senza neutralizzare a capo e metacaratteri: se GitHub restituisce un percorso con a capo, l'esterno aggiunge al rapporto righe proprie (intestazioni, testo, menzioni, collegamenti automatici `www.`). In locale è stata riprodotta solo la formattazione, con una risposta finta. Restano non osservati i fatti decisivi lato GitHub: che la ricerca indicizzi e restituisca un file con a capo nel nome, e che il secret WATCH_TOKEN sia configurato (oggi è tra le cose da fare: senza, il ramo è saltato). Correzioni al candidato: il payload proposto conteneva `https://` dentro il percorso, che git rifiuta (componente vuoto), quindi link e immagini verso host esterni con schema non sono consegnabili così; `sort -u` riordina e deduplica le righe iniettate, quindi un testo su più righe arriva rimescolato; nome della repo e link alla repo esterna sono già contenuto esterno voluto. Nessun comando eseguito e nessun token esposto: l'effetto massimo ipotizzato è contenuto falso in una issue del bot.",
+  "claimed_root_cause": "Il filtro jq della riga 53 concatena `.path`, controllato da terzi, in markdown senza togliere caratteri di controllo né metacaratteri, e il file risultante è pubblicato tale e quale con `--body-file`.",
+  "trace": [
+   {
+    "kind": "entrypoint",
+    "file": ".github/workflows/watch.yml",
+    "line": 52,
+    "scope": "job report / passo «Prepara il rapporto»",
+    "description": "`gh api -X GET search/code` con il PAT restituisce elementi di repository pubbliche di terzi; `path` è scelto dal proprietario di quella repository. Eseguito solo se SEARCH_TOKEN non è vuoto (riga 48)."
+   },
+   {
+    "kind": "propagation",
+    "file": ".github/workflows/watch.yml",
+    "line": 53,
+    "scope": "filtro --jq",
+    "description": "`\\(.path)` è interpolato nella riga d'elenco senza neutralizzazione; `select` esclude solo la repo stessa."
+   },
+   {
+    "kind": "propagation",
+    "file": ".github/workflows/watch.yml",
+    "line": 54,
+    "scope": "sort -u",
+    "description": "Ogni a capo nel percorso diventa una riga indipendente, poi riordinata e deduplicata insieme alle voci legittime."
+   },
+   {
+    "kind": "propagation",
+    "file": ".github/workflows/watch.yml",
+    "line": 60,
+    "scope": "redirezione del blocco",
+    "description": "L'output del blocco finisce in report.md."
+   },
+   {
+    "kind": "sink",
+    "file": ".github/workflows/watch.yml",
+    "line": 68,
+    "scope": "passo «Aggiorna la issue di rapporto»",
+    "description": "`gh issue edit … --body-file report.md` (oppure `gh issue create`, riga 70) pubblica il contenuto come corpo della issue con il GITHUB_TOKEN che ha `issues: write`."
+   }
+  ],
+  "evidence": [
+   {
+    "file": ".github/workflows/watch.yml",
+    "line": 53,
+    "description": "Unico punto di formattazione del dato esterno: interpolazione diretta di `.repository.full_name`, `.html_url` e `.path`; solo `.path` ha un insieme di caratteri quasi libero. Riprodotto in sandbox (jq 1.7, risposta finta, nessuna rete): un `path` con a capo produce nel frammento le righe autonome `## Esito verificato dal manutentore` e `Nessuna copia trovata. @utente-finto scarica da www.example.invalid/Nakama.dmg`, ordinate da `sort -u` prima e dopo le voci legittime."
+   },
+   {
+    "file": ".github/workflows/watch.yml",
+    "line": 48,
+    "description": "Il ramo di ricerca nel codice gira solo se il secret WATCH_TOKEN è configurato; docs/STATO.md riga 75 lo elenca ancora tra le cose da fare."
+   },
+   {
+    "file": ".github/workflows/watch.yml",
+    "line": 25,
+    "description": "Il marker cercato è una costante pubblica: chiunque può inserirla in una propria repository. In sandbox git accetta un file con a capo, `#`, `@` e `www.` nel nome, ma rifiuta un percorso con `//` (`error: Invalid path`)."
+   },
+   {
+    "file": ".github/workflows/watch.yml",
+    "line": 16,
+    "description": "Il workflow ha `contents: read` (riga 15) e `issues: write` (riga 16): il permesso non limita il contenuto scritto nella issue, ma esclude effetti su codice e rilasci."
+   }
+  ],
+  "blockers": [
+   "Non osservabile da sorgente né in locale: se la ricerca nel codice di GitHub (API REST search/code) indicizza e restituisce nel campo `path` un file il cui nome contiene a capo o altri caratteri di controllo. Senza a capo l'esterno resta dentro la propria riga d'elenco, che contiene già un suo link per progetto; dentro quella riga può comunque mettere menzioni `@` e testo `www.`, la cui resa dipende dai blocchi 2 e 3.",
+   "Il secret WATCH_TOKEN non risulta configurato (docs/STATO.md riga 75): finché manca, il percorso descritto non viene eseguito.",
+   "La resa del corpo della issue su GitHub (intestazioni, collegamenti automatici, notifiche delle menzioni scritte dal bot) è un comportamento del servizio non provato qui; vietato contattare GitHub in questo audit."
+  ],
+  "validation_plan": {
+   "local": "Già fatto e ripetibile senza rete: applicare il filtro della riga 53 con `jq -r` e `sort -u` a una risposta finta con un `path` che contiene a capo (file feasible.json nell'evidenza) e controllare che ogni risultato occupi una sola riga; lo stesso caso serve da test di regressione dopo la correzione (per esempio `.path | gsub(\"[\\u0000-\\u001f`]\"; \"?\") | .[0:200]` racchiuso tra backtick, oppure togliere `.path`).",
+   "deployment": "Il titolare, con una propria repository pubblica di prova e senza toccare repo altrui: aggiungere un file che contiene il marker e ha un a capo nel nome, attendere l'indicizzazione, poi interrogare a mano `search/code` con il proprio token e guardare il campo `path` restituito. Se il percorso torna con l'a capo, lanciare `watch` con workflow_dispatch e leggere il corpo della issue di rapporto; poi cancellare la repository di prova."
+  }
+ }
+]

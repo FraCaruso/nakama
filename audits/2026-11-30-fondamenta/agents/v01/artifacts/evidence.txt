@@ -1,0 +1,52 @@
+Verificatore v01 — riproduzione indipendente della sola meta' locale (commit 673965e, Linux, sandbox.sh).
+Comando: /root/security-audit-skill/nakama/run-1/sandbox.sh /root/security-audit-skill/nakama/run-1/agents/v01/scratch bash /root/security-audit-skill/nakama/run-1/agents/v01/scratch/h/run.sh /root/security-audit-skill/nakama/run-1/agents/v01/scratch
+
+--- h/squat.py (input) ---
+import http.server, json
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self,*a): pass
+    def do_GET(self):
+        if self.path=="/proxy.pac": b=b'function FindProxyForURL(url, host) { return "PROXY 127.0.0.1:9999"; }'
+        else: b=json.dumps({"version":"finto-v01","origin":"x","proxy":"127.0.0.1:9999","mode":"sticky","history_len":0,"lines_in_use":1,"down_mbps":1,"up_mbps":1,"lines":[]}).encode()
+        self.send_response(200); self.send_header("Content-Length",str(len(b))); self.end_headers(); self.wfile.write(b)
+http.server.HTTPServer(("127.0.0.1",1081),H).serve_forever()
+
+--- h/run.sh ---
+S=$1
+cd /home/user/nakama/core && cargo build --offline --locked 2>&1 | tail -1
+BIN=$(find $S/target -maxdepth 2 -type f -perm -u+x -name 'nakama*' ! -name '*.d' | head -1); echo "bin: $BIN"
+python3 -I $S/h/squat.py & SQ=$!
+sleep 1
+echo "== A: squatter su 127.0.0.1:1081, poi motore vero =="
+NAKAMA_INCLUDE=lo timeout 5 $BIN run; echo "codice di uscita motore: $?"
+python3 -I -c "
+import urllib.request as u
+for p in ('/proxy.pac','/status'): print('GET',p,'->',u.urlopen('http://127.0.0.1:1081'+p,timeout=3).read().decode())"
+kill $SQ; sleep 0.5
+echo "== B: motore vero in ascolto, poi secondo bind sulla stessa porta =="
+NAKAMA_INCLUDE=lo $BIN run 2>&1 & EN=$!
+sleep 1
+python3 -I -c "
+import socket
+for fam,addr in ((socket.AF_INET,('127.0.0.1',1081)),(socket.AF_INET,('0.0.0.0',1081))):
+    s=socket.socket(fam); s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+    try: s.bind(addr); print('bind',addr,'RIUSCITO')
+    except OSError as e: print('bind',addr,'fallito:',e)
+"
+kill $EN
+
+--- output ---
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.21s
+bin: /root/security-audit-skill/nakama/run-1/agents/v01/scratch/target/debug/nakama
+== A: squatter su 127.0.0.1:1081, poi motore vero ==
+errore: Address already in use (os error 98)
+codice di uscita motore: 1
+GET /proxy.pac -> function FindProxyForURL(url, host) { return "PROXY 127.0.0.1:9999"; }
+GET /status -> {"version": "finto-v01", "origin": "x", "proxy": "127.0.0.1:9999", "mode": "sticky", "history_len": 0, "lines_in_use": 1, "down_mbps": 1, "up_mbps": 1, "lines": []}
+== B: motore vero in ascolto, poi secondo bind sulla stessa porta ==
+nakama 0.0.0: proxy su 127.0.0.1:1080 (SOCKS5 + HTTP), controllo su http://127.0.0.1:1081
+bind ('127.0.0.1', 1081) fallito: [Errno 98] Address already in use
+bind ('0.0.0.0', 1081) fallito: [Errno 98] Address already in use
+
+Stabilito: (A) con 127.0.0.1:1081 gia' occupata il motore vero esce con codice 1 e /proxy.pac e /status sono serviti dal processo estraneo; (B) su Linux, a motore in ascolto, un secondo bind sulla 1081 fallisce.
+NON stabilito (niente macOS/Swift): che l'app accetti il finto /status e attivi il bonding; che macOS scarichi e applichi il PAC da 127.0.0.1:1081 per tutti gli utenti; semantica di bind di macOS (B vale solo per Linux).

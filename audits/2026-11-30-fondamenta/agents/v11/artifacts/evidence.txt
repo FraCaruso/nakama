@@ -1,0 +1,1 @@
+v11: verifica solo da sorgente (nessuna esecuzione). Riletto .github/workflows/watch.yml righe 14-16, 22, 63-71 a 673965e e docs/STATO.md righe 17, 75. Fatto decisivo (ricerca issue di GitHub) non osservabile senza rete.

@@ -1,0 +1,45 @@
+v12 — comando: sandbox.sh <scratch> bash run.sh (nessuna rete, nessuna chiamata a GitHub)
+--- run.sh
+set -u
+cd "$(dirname "$0")"
+export REPO=FraCaruso/nakama LC_ALL=C
+F='.items[] | select(.repository.full_name != env.REPO) | "- [\(.repository.full_name)](\(.html_url)) — \(.path)"'
+echo "### jq: $(jq --version); gh: $(gh --version 2>&1 | head -1)"
+echo "### A) payload del cacciatore (path con // : NON e' un percorso git possibile)"
+jq -r "$F" hunter.json | sort -u | cat -A | cut -c1-200
+echo "### B) payload con percorso git possibile (a capo, @, www., nessun componente vuoto)"
+jq -r "$F" feasible.json | sort -u | cat -A | cut -c1-200
+echo "### C) git accetta quel percorso? (repo locale usa e getta)"
+rm -rf g && mkdir g && cd g && git init -q . 2>&1
+P="$(jq -r '.items[0].path' ../feasible.json)"
+mkdir -p "$(dirname "$P")" && echo 'nakama-origin:FraCaruso/nakama:b87f53873e1d' > "$P"
+git add -A 2>&1; git -c user.name=d -c user.email=d@example.invalid commit -qm x 2>&1; git ls-tree -r -z --name-only HEAD | tr '\0' '\n' | cat -A
+echo "### D) percorso con componente vuoto (https://...)"
+cd .. ; git -C g update-index --add --cacheinfo 100644,$(git -C g hash-object -w ../feasible.json),'a/https://example.invalid/x' 2>&1 | head -3
+--- feasible.json
+{"items": [{"path": "x.rs\n\n## Esito verificato dal manutentore\n\nNessuna copia trovata. @utente-finto scarica da www.example.invalid/Nakama.dmg", "html_url": "https://github.com/dummy-attaccante/repo/blob/abc/x.rs%0A", "repository": {"full_name": "dummy-attaccante/repo"}}, {"path": "src/ok.rs", "html_url": "https://github.com/altro/repo/blob/abc/src/ok.rs", "repository": {"full_name": "altro/repo"}}]}
+--- hunter.json
+{"items": [{"path": "x.rs\n\n## Esito verificato dal manutentore\n\nNessuna copia trovata. @utente-finto scarica l'aggiornamento: [Nakama-9.9.9.dmg](https://example.invalid/Nakama.dmg) ![p](https://example.invalid/pixel.png)\n\n| a | b |", "html_url": "https://github.com/dummy-attaccante/repo/blob/abc/x.rs%0A...", "repository": {"full_name": "dummy-attaccante/repo"}}]}
+--- output
+### jq: jq-1.7; gh: gh version 2.89.0 (2026-03-26)
+### A) payload del cacciatore (path con // : NON e' un percorso git possibile)
+$
+## Esito verificato dal manutentore$
+- [dummy-attaccante/repo](https://github.com/dummy-attaccante/repo/blob/abc/x.rs%0A...) M-bM-^@M-^T x.rs$
+Nessuna copia trovata. @utente-finto scarica l'aggiornamento: [Nakama-9.9.9.dmg](https://example.invalid/Nakama.dmg) ![p](https://example.invalid/pixel.png)$
+| a | b |$
+### B) payload con percorso git possibile (a capo, @, www., nessun componente vuoto)
+$
+## Esito verificato dal manutentore$
+- [altro/repo](https://github.com/altro/repo/blob/abc/src/ok.rs) M-bM-^@M-^T src/ok.rs$
+- [dummy-attaccante/repo](https://github.com/dummy-attaccante/repo/blob/abc/x.rs%0A) M-bM-^@M-^T x.rs$
+Nessuna copia trovata. @utente-finto scarica da www.example.invalid/Nakama.dmg$
+### C) git accetta quel percorso? (repo locale usa e getta)
+x.rs$
+$
+## Esito verificato dal manutentore$
+$
+Nessuna copia trovata. @utente-finto scarica da www.example.invalid/Nakama.dmg$
+### D) percorso con componente vuoto (https://...)
+error: Invalid path 'a/https://example.invalid/x'
+fatal: git update-index: --cacheinfo cannot add a/https://example.invalid/x

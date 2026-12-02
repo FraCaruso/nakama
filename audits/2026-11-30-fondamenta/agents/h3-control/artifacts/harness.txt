@@ -1,0 +1,102 @@
+# probe.py
+import socket,subprocess,time,sys,json,os
+eng=sys.argv[1]
+env=dict(os.environ); env["NAKAMA_INCLUDE"]="lo"
+p=subprocess.Popen([eng,"run","--listen","127.0.0.1:18080","--control","127.0.0.1:18081"],stderr=subprocess.PIPE,env=env)
+time.sleep(1.5)
+def rq(raw,port=18081,host="127.0.0.1"):
+    s=socket.create_connection((host,port),timeout=4)
+    s.sendall(raw); d=b""
+    try:
+        while True:
+            c=s.recv(4096)
+            if not c: break
+            d+=c
+    except Exception as e: d+=b"<"+str(e).encode()+b">"
+    s.close(); return d
+def show(label,raw,**k):
+    try: d=rq(raw,**k)
+    except Exception as e: d=("<conn error: %s>"%e).encode()
+    first=d.split(b"\r\n")[0]; body=d.split(b"\r\n\r\n",1)[-1][:70] if b"\r\n\r\n" in d else b""
+    print("%-58s => %s | %r"%(label,first.decode(errors='replace'),body))
+    return d
+H=b"Host: 127.0.0.1:18081\r\n"
+show("GET /health host ok",b"GET /health HTTP/1.1\r\n"+H+b"\r\n")
+show("GET /status rebinding Host evil.example:18081",b"GET /status HTTP/1.1\r\nHost: evil.example:18081\r\n\r\n")
+show("GET /status no Host",b"GET /status HTTP/1.1\r\n\r\n")
+show("GET /status Host without port",b"GET /status HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+show("GET /status Host wrong port",b"GET /status HTTP/1.1\r\nHost: 127.0.0.1:18080\r\n\r\n")
+show("GET /status Host localhost.:18081",b"GET /status HTTP/1.1\r\nHost: localhost.:18081\r\n\r\n")
+show("GET /status Host 127.0.0.1:18081.evil",b"GET /status HTTP/1.1\r\nHost: 127.0.0.1:18081.evil.example\r\n\r\n")
+show("GET /status Host user@127.0.0.1:18081",b"GET /status HTTP/1.1\r\nHost: evil@127.0.0.1:18081\r\n\r\n")
+show("GET /status dup Host evil first",b"GET /status HTTP/1.1\r\nHost: evil.example\r\n"+H+b"\r\n")
+show("GET /status dup Host good first (non-browser only)",b"GET /status HTTP/1.1\r\n"+H+b"Host: evil.example\r\n\r\n")
+show("GET /status 'Host\\t:' name",b"GET /status HTTP/1.1\r\nHost\t: 127.0.0.1:18081\r\n\r\n")
+show("GET /status 'Host :' name",b"GET /status HTTP/1.1\r\nHost : 127.0.0.1:18081\r\n\r\n")
+show("GET /status obs-fold host",b"GET /status HTTP/1.1\r\nHost: evil.example\r\n 127.0.0.1:18081\r\n\r\n")
+show("GET absolute-URI evil, Host ok",b"GET http://evil.example/status HTTP/1.1\r\n"+H+b"\r\n")
+show("GET absolute-URI local, Host evil",b"GET http://127.0.0.1:18081/status HTTP/1.1\r\nHost: evil.example\r\n\r\n")
+show("POST /mode/spread simple (no X-Nakama)",b"POST /mode/spread HTTP/1.1\r\n"+H+b"Origin: http://evil.example\r\nContent-Type: text/plain\r\nContent-Length: 0\r\n\r\n")
+show("POST /mode/spread X-Nakama: 0",b"POST /mode/spread HTTP/1.1\r\n"+H+b"X-Nakama: 0\r\nContent-Length: 0\r\n\r\n")
+show("POST /mode/spread X-Nakama: 1, Host evil",b"POST /mode/spread HTTP/1.1\r\nHost: evil.example:18081\r\nX-Nakama: 1\r\nContent-Length: 0\r\n\r\n")
+show("POST body-smuggled header",b"POST /mode/spread HTTP/1.1\r\n"+H+b"Content-Type: text/plain\r\nContent-Length: 14\r\n\r\nX-Nakama: 1\r\n\r\n")
+show("OPTIONS preflight /mode/spread",b"OPTIONS /mode/spread HTTP/1.1\r\n"+H+b"Origin: http://evil.example\r\nAccess-Control-Request-Method: POST\r\nAccess-Control-Request-Headers: x-nakama\r\n\r\n")
+show("GET /mode/spread (state change via GET?)",b"GET /mode/spread HTTP/1.1\r\n"+H+b"X-Nakama: 1\r\n\r\n")
+show("post lowercase method",b"post /mode/spread HTTP/1.1\r\n"+H+b"X-Nakama: 1\r\n\r\n")
+show("PUT /mode/spread",b"PUT /mode/spread HTTP/1.1\r\n"+H+b"X-Nakama: 1\r\n\r\n")
+show("HEAD /status",b"HEAD /status HTTP/1.1\r\n"+H+b"\r\n")
+d=show("GET /status (mode before)",b"GET /status HTTP/1.1\r\n"+H+b"Origin: http://evil.example\r\n\r\n")
+print("   full response headers:",d.split(b"\r\n\r\n")[0].decode().replace("\r\n"," || "))
+j=json.loads(d.split(b"\r\n\r\n",1)[1]); print("   JSON parses; mode=",j["mode"],"proxy=",j["proxy"],"lines=",[(l["name"],l["label"]) for l in j["lines"]])
+show("POST /mode/spread legit (X-Nakama: 1)",b"POST /mode/spread HTTP/1.1\r\n"+H+b"X-Nakama: 1\r\nContent-Length: 0\r\n\r\n")
+d=rq(b"GET /status HTTP/1.1\r\n"+H+b"\r\n"); print("   mode after legit POST =",json.loads(d.split(b"\r\n\r\n",1)[1])["mode"])
+d=show("GET /proxy.pac",b"GET /proxy.pac HTTP/1.1\r\n"+H+b"Origin: http://evil.example\r\n\r\n")
+print("   pac headers:",d.split(b"\r\n\r\n")[0].decode().replace("\r\n"," || ")); print("   pac return line:",[l for l in d.decode().split("\n") if "PROXY" in l])
+print("--- control via proxy port 18080 ---")
+show("proxy: GET http://127.0.0.1:18081/status",b"GET http://127.0.0.1:18081/status HTTP/1.1\r\nHost: 127.0.0.1:18081\r\n\r\n",port=18080)
+show("proxy: GET http://localhost:18081/status",b"GET http://localhost:18081/status HTTP/1.1\r\nHost: localhost:18081\r\n\r\n",port=18080)
+show("proxy: GET http://[::1]:18081/status",b"GET http://[::1]:18081/status HTTP/1.1\r\nHost: [::1]:18081\r\n\r\n",port=18080)
+show("proxy: GET http://[::ffff:127.0.0.1]:18081/status",b"GET http://[::ffff:127.0.0.1]:18081/status HTTP/1.1\r\nHost: 127.0.0.1:18081\r\n\r\n",port=18080)
+show("proxy: CONNECT 127.0.0.1:18081",b"CONNECT 127.0.0.1:18081 HTTP/1.1\r\nHost: 127.0.0.1:18081\r\n\r\n",port=18080)
+show("proxy: CONNECT 0.0.0.0:18081",b"CONNECT 0.0.0.0:18081 HTTP/1.1\r\n\r\n",port=18080)
+show("proxy: CONNECT 0x7f.1:18081",b"CONNECT 0x7f.1:18081 HTTP/1.1\r\n\r\n",port=18080)
+show("proxy: CONNECT 2130706433:18081",b"CONNECT 2130706433:18081 HTTP/1.1\r\n\r\n",port=18080)
+show("proxy: origin-form POST /mode/spread (browser simple req)",b"POST /mode/spread HTTP/1.1\r\nHost: 127.0.0.1:18080\r\nX-Nakama: 1\r\n\r\n",port=18080)
+print("--- control not reachable on non-loopback alias 10.99.0.1 ---")
+show("direct 10.99.0.1:18081",b"GET /status HTTP/1.1\r\n"+H+b"\r\n",host="10.99.0.1")
+p.kill(); print("engine stderr:",p.stderr.read().decode()[:300])
+print("--- bind enforcement ---")
+for a in ["0.0.0.0:18091","10.99.0.1:18091","[::]:18091","[::ffff:127.0.0.1]:18091","127.0.0.2:18091","[::1]:18091"]:
+    q=subprocess.Popen([eng,"run","--listen","127.0.0.1:18090","--control",a],stderr=subprocess.PIPE)
+    try:
+        q.wait(timeout=1.2); print("--control %-28s exit=%s %s"%(a,q.returncode,q.stderr.read().decode().strip()[:90]))
+    except subprocess.TimeoutExpired:
+        r=b""
+        if a.startswith("127.0.0.2"):
+            r=rq(b"GET /health HTTP/1.1\r\nHost: 127.0.0.2:18091\r\n\r\n",port=18091,host="127.0.0.2").split(b"\r\n")[0]
+        q.kill(); print("--control %-28s started (loopback) %s"%(a,r.decode()))
+
+# core/examples/escfuzz.rs (aggiunto solo alla copia nello scratch)
+// Harness: emette esc() su ogni scalare Unicode U+0000..U+FFFF più stringhe ostili; num() su valori estremi.
+use nakama::json::{esc, num};
+fn main() {
+    let mut all = String::new();
+    for c in 0u32..=0xFFFF { if let Some(ch) = char::from_u32(c) { all.push(ch); } }
+    let hostile = ["en0\",\"enabled\":false,\"x\":\"", "a\\", "\\\"", "</script><script>alert(1)</script>", "\u{2028}\u{2029}\u{7f}\u{85}\u{feff}", "Wi-Fi\r\nX: y", "\u{0}"];
+    print!("[{}", esc(&all));
+    for h in hostile { print!(",{}", esc(h)); }
+    for x in [1e300, -1e-300, f64::INFINITY, f64::NAN, 0.005, 1e21, -0.0] { print!(",{}", num(x)); }
+    eprintln!("num(f64::MAX)={} num(f64::MIN)={} num(1.8e306)={} num(1.7e306)={}", num(f64::MAX), num(f64::MIN), num(1.8e306), num(1.7e306).len());
+    println!("]");
+    eprintln!("{}", nakama::control::pac("[::1]:1080"));
+}
+
+# check.py
+import json,sys
+raw=open(sys.argv[1],encoding='utf-8').read()
+v=json.loads(raw)
+exp="".join(chr(c) for c in range(0x10000) if not 0xD800<=c<=0xDFFF)
+print("JSON valido:",True,"| round-trip U+0000..U+FFFF identico:",v[0]==exp)
+print("stringhe ostili round-trip:",v[1:8]==["en0\",\"enabled\":false,\"x\":\"","a\\","\\\"","</script><script>alert(1)</script>","  \x7f\x85﻿","Wi-Fi\r\nX: y","\0"])
+print("byte grezzi < 0x20 nell'output (escluso LF finale):",any(ord(c)<0x20 for c in raw.rstrip("\n")),"| U+2028/2029 grezzi:",(" " in raw or " " in raw))
+print("numeri:",[ (x if abs(x)<1e6 else "%.3e"%x) for x in v[8:]])

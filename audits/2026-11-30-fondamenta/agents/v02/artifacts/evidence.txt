@@ -1,0 +1,15 @@
+cmd: sandbox.sh scratch /bin/sh scratch/t.sh
+# modello: nome con apostrofo + U+0301; A = sostituzione byte per byte, B = apostrofo combinato non sostituito
+name="$(printf "x'\314\201; echo INIETTATO; : '\314\201")"
+lit="'$(printf '%s' "$name" | sed "s/'/'\\\\''/g")'"
+gra="'$name'"
+echo "A(letterale):"; /bin/sh -c "printf '<%s>\n' $lit" | od -c | head -3
+echo "B(grafemi):";  /bin/sh -c "printf '<%s>\n' $gra"
+--- output
+A(letterale):
+0000000   <   x   ' 314 201   ;       e   c   h   o       I   N   I   E
+0000020   T   T   A   T   O   ;       :       ' 314 201   >  \n
+0000036
+B(grafemi):
+<x́>
+INIETTATO

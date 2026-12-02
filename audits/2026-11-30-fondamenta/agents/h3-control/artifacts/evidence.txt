@@ -1,0 +1,73 @@
+# h3-control — evidenza locale (commit 673965e), tutto eseguito tramite sandbox.sh (netns isolato, ambiente vuoto, NAKAMA_INCLUDE=lo)
+
+## Controllo 1: matrice di richieste verso il motore reale (controllo 127.0.0.1:18081, proxy 127.0.0.1:18080)
+Comando: sandbox.sh <scratch> bash -c 'cd /home/user/nakama/core && cargo build --offline --locked && NAKAMA_INCLUDE=lo python3 <scratch>/probe.py <scratch>/target/debug/nakama'
+Input: vedi harness.txt (probe.py). Formato: etichetta => riga di stato | inizio del corpo
+
+   Compiling nakama v0.0.0 (/home/user/nakama/core)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.41s
+GET /health host ok                                        => HTTP/1.1 200 OK | b'ok\n'
+GET /status rebinding Host evil.example:18081              => HTTP/1.1 403 Forbidden | b'host non consentito\n'
+GET /status no Host                                        => HTTP/1.1 403 Forbidden | b'host non consentito\n'
+GET /status Host without port                              => HTTP/1.1 403 Forbidden | b'host non consentito\n'
+GET /status Host wrong port                                => HTTP/1.1 403 Forbidden | b'host non consentito\n'
+GET /status Host localhost.:18081                          => HTTP/1.1 403 Forbidden | b'host non consentito\n'
+GET /status Host 127.0.0.1:18081.evil                      => HTTP/1.1 403 Forbidden | b'host non consentito\n'
+GET /status Host user@127.0.0.1:18081                      => HTTP/1.1 403 Forbidden | b'host non consentito\n'
+GET /status dup Host evil first                            => HTTP/1.1 403 Forbidden | b'host non consentito\n'
+GET /status dup Host good first (non-browser only)         => HTTP/1.1 200 OK | b'{"version":"0.0.0","origin":"nakama-origin:FraCaruso/nakama:b87f53873e'
+GET /status 'Host\t:' name                                 => HTTP/1.1 403 Forbidden | b'host non consentito\n'
+GET /status 'Host :' name                                  => HTTP/1.1 400 Bad Request | b'richiesta non valida\n'
+GET /status obs-fold host                                  => HTTP/1.1 400 Bad Request | b'richiesta non valida\n'
+GET absolute-URI evil, Host ok                             => HTTP/1.1 404 Not Found | b'non trovato\n'
+GET absolute-URI local, Host evil                          => HTTP/1.1 403 Forbidden | b'host non consentito\n'
+POST /mode/spread simple (no X-Nakama)                     => HTTP/1.1 403 Forbidden | b'manca X-Nakama\n'
+POST /mode/spread X-Nakama: 0                              => HTTP/1.1 403 Forbidden | b'manca X-Nakama\n'
+POST /mode/spread X-Nakama: 1, Host evil                   => HTTP/1.1 403 Forbidden | b'host non consentito\n'
+POST body-smuggled header                                  => HTTP/1.1 403 Forbidden | b'manca X-Nakama\n'
+OPTIONS preflight /mode/spread                             => HTTP/1.1 405 Method Not Allowed | b'metodo non consentito\n'
+GET /mode/spread (state change via GET?)                   => HTTP/1.1 404 Not Found | b'non trovato\n'
+post lowercase method                                      => HTTP/1.1 405 Method Not Allowed | b'metodo non consentito\n'
+PUT /mode/spread                                           => HTTP/1.1 405 Method Not Allowed | b'metodo non consentito\n'
+HEAD /status                                               => HTTP/1.1 405 Method Not Allowed | b'metodo non consentito\n'
+GET /status (mode before)                                  => HTTP/1.1 200 OK | b'{"version":"0.0.0","origin":"nakama-origin:FraCaruso/nakama:b87f53873e'
+   full response headers: HTTP/1.1 200 OK || Content-Type: application/json || Content-Length: 911 || Cache-Control: no-store || X-Content-Type-Options: nosniff || Connection: close
+   JSON parses; mode= sticky proxy= 127.0.0.1:18080 lines= [('lo', 'lo')]
+POST /mode/spread legit (X-Nakama: 1)                      => HTTP/1.1 200 OK | b'{"ok":true}'
+   mode after legit POST = spread
+GET /proxy.pac                                             => HTTP/1.1 200 OK | b'function FindProxyForURL(url, host) {\n  if (isPlainHostName(host) || h'
+   pac headers: HTTP/1.1 200 OK || Content-Type: application/x-ns-proxy-autoconfig || Content-Length: 344 || Cache-Control: no-store || X-Content-Type-Options: nosniff || Connection: close
+   pac return line: ['  return "PROXY 127.0.0.1:18080; DIRECT";']
+--- control via proxy port 18080 ---
+proxy: GET http://127.0.0.1:18081/status                   => HTTP/1.1 403 Forbidden | b'nakama: 403 Forbidden\n'
+proxy: GET http://localhost:18081/status                   => HTTP/1.1 403 Forbidden | b'nakama: 403 Forbidden\n'
+proxy: GET http://[::1]:18081/status                       => HTTP/1.1 403 Forbidden | b'nakama: 403 Forbidden\n'
+proxy: GET http://[::ffff:127.0.0.1]:18081/status          => HTTP/1.1 403 Forbidden | b'nakama: 403 Forbidden\n'
+proxy: CONNECT 127.0.0.1:18081                             => HTTP/1.1 403 Forbidden | b'nakama: 403 Forbidden\n'
+proxy: CONNECT 0.0.0.0:18081                               => HTTP/1.1 403 Forbidden | b'nakama: 403 Forbidden\n'
+proxy: CONNECT 0x7f.1:18081                                => HTTP/1.1 403 Forbidden | b'nakama: 403 Forbidden\n'
+proxy: CONNECT 2130706433:18081                            => HTTP/1.1 403 Forbidden | b'nakama: 403 Forbidden\n'
+proxy: origin-form POST /mode/spread (browser simple req)  => HTTP/1.1 400 Bad Request | b'nakama: 400 Bad Request\n'
+--- control not reachable on non-loopback alias 10.99.0.1 ---
+direct 10.99.0.1:18081                                     => <conn error: [Errno 111] Connection refused> | b''
+engine stderr: nakama 0.0.0: proxy su 127.0.0.1:18080 (SOCKS5 + HTTP), controllo su http://127.0.0.1:18081
+
+--- bind enforcement ---
+--control 0.0.0.0:18091                exit=1 errore: l'API di controllo può ascoltare solo su 127.0.0.1 o ::1
+--control 10.99.0.1:18091              exit=1 errore: l'API di controllo può ascoltare solo su 127.0.0.1 o ::1
+--control [::]:18091                   exit=1 errore: l'API di controllo può ascoltare solo su 127.0.0.1 o ::1
+--control [::ffff:127.0.0.1]:18091     exit=1 errore: l'API di controllo può ascoltare solo su 127.0.0.1 o ::1
+--control 127.0.0.2:18091              started (loopback) HTTP/1.1 403 Forbidden
+--control [::1]:18091                  exit=1 errore: Address family not supported by protocol (os error 97)
+
+Nota: '--control [::1]' fallisce solo perché la sandbox non ha IPv6 (errore del SO dopo il controllo is_loopback, che lo accetta).
+
+## Controllo 2: escape JSON e PAC (harness escfuzz.rs su copia di core/ nello scratch)
+Comando: sandbox.sh <scratch> bash -c 'cd <scratch>/core && cargo run --offline --locked -q --example escfuzz > esc.json 2> pac.txt && python3 check.py esc.json; grep -a "PROXY\|num(" pac.txt'
+
+JSON valido: True | round-trip U+0000..U+FFFF identico: True
+stringhe ostili round-trip: True
+byte grezzi < 0x20 nell'output (escluso LF finale): False | U+2028/2029 grezzi: False
+numeri: ['1.000e+300', 0, 0, 0, 0.01, '1.000e+21', 0]
+num(f64::MAX)=inf num(f64::MIN)=-inf num(1.8e306)=inf num(1.7e306)=307
+  return "PROXY [::1]:1080; DIRECT";

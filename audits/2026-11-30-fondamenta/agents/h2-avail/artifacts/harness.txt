@@ -1,0 +1,170 @@
+### drive.py
+# Driver limitato (loopback, sandbox). Uso: drive.py <engine> <nofile|0>
+import socket, subprocess, sys, time, os, json, threading
+ENG, NOFILE = sys.argv[1], int(sys.argv[2])
+PP, CP = 18080, 18081
+def start():
+    cmd = [ENG, "run", "--listen", f"127.0.0.1:{PP}", "--control", f"127.0.0.1:{CP}"]
+    if NOFILE: cmd = ["prlimit", f"--nofile={NOFILE}"] + cmd
+    p = subprocess.Popen(cmd, stderr=subprocess.DEVNULL, env={"NAKAMA_INCLUDE": "lo", "PATH": os.environ["PATH"]})
+    time.sleep(1.0)
+    pid = p.pid
+    # con prlimit il processo fa exec: stesso pid
+    return p, pid
+def fds(pid): return len(os.listdir(f"/proc/{pid}/fd"))
+def threads(pid):
+    return int([l for l in open(f"/proc/{pid}/status") if l.startswith("Threads")][0].split()[1])
+def cpu(pid):
+    f = open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()
+    return (int(f[11]) + int(f[12])) / os.sysconf("SC_CLK_TCK")
+def status(timeout=2):
+    try:
+        s = socket.create_connection(("127.0.0.1", CP), timeout=timeout)
+        s.settimeout(timeout)
+        s.sendall(f"GET /status HTTP/1.1\r\nHost: 127.0.0.1:{CP}\r\n\r\n".encode())
+        d = b""
+        while True:
+            c = s.recv(65536)
+            if not c: break
+            d += c
+        s.close()
+        j = json.loads(d.split(b"\r\n\r\n", 1)[1])
+        return "active=" + ",".join(f"{l['name']}:{l['active']}" for l in j["lines"])
+    except Exception as e:
+        return f"ERRORE controllo: {type(e).__name__} {e}"
+held = []
+def server(port, close_on_eof):
+    ls = socket.socket(); ls.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    ls.bind(("10.99.0.1", port)); ls.listen(64)
+    def loop():
+        while True:
+            c, _ = ls.accept()
+            if close_on_eof:
+                def h(c=c):
+                    while c.recv(4096): pass
+                    c.close()
+                threading.Thread(target=h, daemon=True).start()
+            else:
+                held.append(c)   # server "ostile": non legge e non chiude mai
+    threading.Thread(target=loop, daemon=True).start()
+def connect_and_close(port, timeout=3):
+    s = socket.create_connection(("127.0.0.1", PP), timeout=timeout)
+    s.settimeout(timeout)
+    s.sendall(f"CONNECT 10.99.0.1:{port} HTTP/1.1\r\nHost: 10.99.0.1:{port}\r\n\r\n".encode())
+    r = s.recv(200)
+    s.close()                      # il client se ne va subito
+    return r.split(b"\r\n")[0].decode()
+server(19001, False); server(19002, True)
+p, pid = start()
+try:
+    print(f"limite fd del motore: {NOFILE or 'ereditato (1024)'}")
+    print(f"base: fd={fds(pid)} thread={threads(pid)} {status()}")
+    if not NOFILE:
+        r = [connect_and_close(19002) for _ in range(12)]
+        time.sleep(2)
+        print(f"CONTROLLO 12 connessioni a server che chiude, client chiusi, +2s: risposte={set(r)} fd={fds(pid)} thread={threads(pid)} {status()}")
+        r = [connect_and_close(19001) for _ in range(12)]
+        time.sleep(5)
+        print(f"TEST 12 connessioni a server che non chiude, client chiusi, +5s: risposte={set(r)} fd={fds(pid)} thread={threads(pid)} {status()}")
+        for c in held: c.close()
+        held.clear(); time.sleep(1.5)
+        print(f"dopo che il server remoto chiude: fd={fds(pid)} thread={threads(pid)} {status()}")
+    else:
+        ok = 0; res = []
+        for i in range(30):
+            try:
+                res.append(connect_and_close(19001, timeout=2)); ok += 1
+            except Exception as e:
+                res.append(f"{type(e).__name__}"); break
+        time.sleep(1)
+        print(f"connessioni trattenute prima del blocco: {ok} (MAX_CONNECTIONS=2048); ultimo esito: {res[-1]}; fd={fds(pid)} thread={threads(pid)}")
+        c0 = cpu(pid); time.sleep(2); c1 = cpu(pid)
+        print(f"CPU del motore in 2 s senza alcun client attivo: {c1-c0:.2f} s")
+        print(f"API di controllo: {status()}")
+        for k in range(3):
+            try:
+                s = socket.create_connection(("127.0.0.1", PP), timeout=2); s.settimeout(1.5)
+                s.sendall(b"CONNECT 10.99.0.1:19002 HTTP/1.1\r\nHost: x\r\n\r\n")
+                r = s.recv(200).split(b"\r\n")[0].decode()
+                try: nxt = "CHIUSA dal proxy subito dopo il 200" if s.recv(10) == b"" else "dati"
+                except socket.timeout: nxt = "resta aperta (normale)"
+                print(f"nuova connessione legittima #{k}: {r} -> {nxt}"); s.close()
+            except Exception as e: print(f"nuova connessione legittima #{k}: ERRORE", type(e).__name__, e)
+        idle = []
+        while fds(pid) < NOFILE and len(idle) < 10:
+            idle.append(socket.create_connection(("127.0.0.1", PP), timeout=2)); time.sleep(0.1)
+        extra = [socket.create_connection(("127.0.0.1", PP), timeout=2) for _ in range(2)]
+        time.sleep(0.3)
+        c0 = cpu(pid); time.sleep(2); c1 = cpu(pid)
+        print(f"con {len(idle)} connessioni inattive in piu' (fd={fds(pid)}/{NOFILE}) e 2 in coda: CPU del motore in 2 s = {c1-c0:.2f} s; controllo: {status()}")
+        for c in idle + extra: c.close()
+        for c in held: c.close()
+        held.clear(); time.sleep(4)
+        c0 = cpu(pid); time.sleep(1); c1 = cpu(pid)
+        print(f"dopo che il server remoto chiude: fd={fds(pid)} CPU in 1 s={c1-c0:.2f} s {status()}")
+finally:
+    p.kill()
+
+### mute.py
+# Host "muto": listener con backlog 0 e coda piena, i SYN successivi vengono scartati.
+import socket, time
+ls = socket.socket(); ls.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+ls.bind(("10.99.0.1", 19009)); ls.listen(0)
+fill = []
+for _ in range(3):
+    c = socket.socket(); c.setblocking(False)
+    try: c.connect(("10.99.0.1", 19009))
+    except BlockingIOError: pass
+    fill.append(c)
+time.sleep(60)
+
+### core/tests/h2_health.rs (aggiunto solo alla copia in scratch)
+// Harness h2-avail: la destinazione scelta dal client degrada la salute di UNA linea.
+use nakama::engine::Engine;
+use nakama::interfaces::{Iface, LineKind};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::time::Duration;
+
+fn iface(name: &str, ip: [u8; 4]) -> Iface {
+    Iface { name: name.into(), label: name.into(), kind: LineKind::Other, index: 0,
+        ipv4: Some(Ipv4Addr::from(ip)), ipv4_mask: Some(Ipv4Addr::new(255, 255, 255, 0)), ipv6: None }
+}
+fn names(e: &Engine, key: &str) -> Vec<String> {
+    let d: IpAddr = "8.8.8.8".parse().unwrap();
+    e.candidates(key, &d).iter().map(|l| l.name.clone()).collect()
+}
+
+#[test]
+fn client_target_knocks_one_line_down() {
+    let mut e = Engine::new();
+    e.connect_timeout = Duration::from_millis(300); // solo per accorciare la prova (default 4 s)
+    // "lo" = linea reale della sandbox (alias 10.99.0.1/24); "b" = seconda linea (mai usata per connettere).
+    e.apply(vec![iface("lo", [10, 99, 0, 1]), iface("b", [10, 0, 2, 2])]);
+    e.remember("banca.it", "lo");
+    let lo = e.line("lo").unwrap();
+    println!("PRIMA: lo.is_up={} peso={:.3} candidati(8.8.8.8)={:?} sticky banca.it -> {:?}",
+        lo.is_up(), lo.weight(), names(&e, "x"), names(&e, "banca.it").first());
+    // Il client chiede 3 volte un host che non risponde ai SYN (coda di accept piena) nella sottorete della linea "lo".
+    let dead: SocketAddr = "10.99.0.1:19009".parse().unwrap();
+    for i in 0..3 {
+        let r = e.connect("evil.example", &[dead]);
+        println!("connect #{i} verso {dead}: {:?}", r.err().map(|x| x.kind()));
+    }
+    let loss = { let h = lo.health.lock().unwrap(); h.loss_pct() };
+    println!("DOPO:  lo.is_up={} perdita={}% peso={:.3} candidati(8.8.8.8)={:?} sticky banca.it -> {:?}",
+        lo.is_up(), loss, lo.weight(), names(&e, "x"), names(&e, "banca.it").first());
+    println!("b.is_up={} (mai toccata)", e.line("b").unwrap().is_up());
+    assert!(!lo.is_up());
+    assert_eq!(names(&e, "x"), vec!["b".to_string()]);
+}
+
+#[test]
+fn sticky_map_flushed_by_4096_keys() {
+    let e = Engine::new();
+    e.apply(vec![iface("a", [10, 0, 1, 2]), iface("b", [10, 0, 2, 2])]);
+    e.remember("banca.it", "b");
+    let before: Vec<_> = (0..4).map(|_| names(&e, "banca.it")[0].clone()).collect();
+    for i in 0..4096 { e.remember(&format!("h{i}.attaccante.example"), "a"); }
+    let after: Vec<_> = (0..4).map(|_| names(&e, "banca.it")[0].clone()).collect();
+    println!("sticky banca.it prima={before:?} dopo 4096 chiavi nuove={after:?}");
+}

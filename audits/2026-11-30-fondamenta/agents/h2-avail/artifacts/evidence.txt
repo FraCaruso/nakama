@@ -1,0 +1,45 @@
+# Evidenze h2-avail (tutte dentro sandbox.sh: netns senza rete esterna, solo lo + alias 10.99.0.1/24, env: NAKAMA_INCLUDE=lo per il motore)
+
+## Prova A e B - trattenuta dello slot dopo la chiusura del client; limite fd prima di MAX_CONNECTIONS
+Build: sandbox.sh <scratch> bash -c 'cd /home/user/nakama/core && cargo build --offline --locked --release'
+Comando: sandbox.sh <scratch> bash -c 'python3 drive.py $CARGO_TARGET_DIR/release/nakama 0; echo ---; python3 drive.py $CARGO_TARGET_DIR/release/nakama 64'
+Input: per ogni connessione il client invia 'CONNECT 10.99.0.1:<porta> HTTP/1.1\r\nHost: ...\r\n\r\n' al proxy 127.0.0.1:18080, legge la riga di stato e chiude.
+  porta 19002 = server che chiude su EOF (controllo); porta 19001 = server che accetta e non chiude mai.
+  Seconda esecuzione: motore avviato con 'prlimit --nofile=64' (limite basso per restare in piccolo; 30 connessioni al massimo).
+Output:
+limite fd del motore: ereditato (1024)
+base: fd=6 thread=6 active=lo:0
+CONTROLLO 12 connessioni a server che chiude, client chiusi, +2s: risposte={'HTTP/1.1 200 Connection Established'} fd=5 thread=5 active=lo:0
+TEST 12 connessioni a server che non chiude, client chiusi, +5s: risposte={'HTTP/1.1 200 Connection Established'} fd=54 thread=18 active=lo:12
+dopo che il server remoto chiude: fd=5 thread=5 active=lo:0
+---
+limite fd del motore: 64
+base: fd=6 thread=6 active=lo:0
+connessioni trattenute prima del blocco: 30 (MAX_CONNECTIONS=2048); ultimo esito: HTTP/1.1 200 Connection Established; fd=59 thread=19
+CPU del motore in 2 s senza alcun client attivo: 0.00 s
+API di controllo: active=lo:14
+nuova connessione legittima #0: HTTP/1.1 200 Connection Established -> CHIUSA dal proxy subito dopo il 200
+nuova connessione legittima #1: HTTP/1.1 200 Connection Established -> CHIUSA dal proxy subito dopo il 200
+nuova connessione legittima #2: HTTP/1.1 200 Connection Established -> CHIUSA dal proxy subito dopo il 200
+con 10 connessioni inattive in piu' (fd=63/64) e 2 in coda: CPU del motore in 2 s = 1.98 s; controllo: active=
+dopo che il server remoto chiude: fd=5 CPU in 1 s=0.00 s active=lo:0
+
+## Prova C - la destinazione scelta dal client abbatte la salute di una sola linea (e svuotamento della mappa sticky)
+Comando: cp -r /home/user/nakama/core <scratch>/core; aggiunto tests/h2_health.rs (vedi harness.txt);
+  sandbox.sh <scratch> bash -c 'python3 mute.py & sleep 1; cd core && cargo test --offline --locked --test h2_health -- --nocapture --test-threads=1'
+Input: Engine::connect("evil.example", [10.99.0.1:19009]) x3; 10.99.0.1:19009 = listener con backlog 0 e coda piena (SYN scartati).
+Output:
+   Compiling nakama v0.0.0 (/root/security-audit-skill/nakama/run-1/agents/h2-avail/scratch/core)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.14s
+     Running tests/h2_health.rs (/root/security-audit-skill/nakama/run-1/agents/h2-avail/scratch/target/debug/deps/h2_health-44d171056c36c89d)
+running 2 tests
+test client_target_knocks_one_line_down ... PRIMA: lo.is_up=true peso=0.667 candidati(8.8.8.8)=["lo", "b"] sticky banca.it -> Some("lo")
+connect #0 verso 10.99.0.1:19009: Some(TimedOut)
+connect #1 verso 10.99.0.1:19009: Some(TimedOut)
+connect #2 verso 10.99.0.1:19009: Some(TimedOut)
+DOPO:  lo.is_up=false perdita=100% peso=0.033 candidati(8.8.8.8)=["b"] sticky banca.it -> Some("b")
+b.is_up=true (mai toccata)
+ok
+test sticky_map_flushed_by_4096_keys ... sticky banca.it prima=["b", "b", "b", "b"] dopo 4096 chiavi nuove=["a", "b", "a", "b"]
+ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.91s

@@ -1,0 +1,63 @@
+{
+ "run_id": "nakama-run-1-2026-11-30",
+ "repo": "FraCaruso/nakama",
+ "target": "/home/user/nakama",
+ "source_ref": {
+  "commit": "673965e41ddfca63385d15a7fd379df9f1ce9a8f",
+  "branch": "fondamenta",
+  "dirty": false
+ },
+ "profile": "standard",
+ "scope_paths": [
+  "core/",
+  "app/",
+  "scripts/",
+  ".github/",
+  ".releaserc.json",
+  ".gitleaks.toml",
+  ".claude/settings.json"
+ ],
+ "budget": null,
+ "execution_policy": "sandboxed-source-and-local-only",
+ "companion_files": [
+  "MEMORY-SAFETY-AND-BINARY.md",
+  "WEB-PROTOCOL-AND-AUTH.md",
+  "PROTOCOLS-RPC-AND-MESSAGING.md",
+  "RESOURCE-EXHAUSTION-AND-AVAILABILITY.md",
+  "DESKTOP-MOBILE-AND-LOCAL-IPC.md",
+  "SUPPLY-CHAIN-AND-RELEASE.md"
+ ],
+ "prior_runs": [],
+ "shared_file_owners": {
+  "run-metadata.json": "parent",
+  "architecture.md": "parent",
+  "coverage-ledger.json": "parent",
+  "findings.json": "parent",
+  "REPORT.md": "parent",
+  "FINDINGS-DETAIL.md": "parent",
+  "NEEDS-VALIDATION.md": "parent"
+ },
+ "run_status": "complete",
+ "sandbox": "sandbox.sh: unshare net+mount+pid, env -i con allowlist, / in sola lettura, scratch scrivibile, prlimit cpu=600s as=4GiB nproc=512 fsize=1GiB, timeout 900s; nessuna quota disco oltre fsize",
+ "agents_spent": {
+  "ricognizione": 4,
+  "cacciatori": 12,
+  "critici": 6,
+  "verificatori_candidati": 16,
+  "verificatori_record": 14,
+  "totale": 52
+ },
+ "critic_log": {
+  "post_wave_1": "2 unità mancanti accettate, nessuna riassegnazione",
+  "post_wave_2": "nessuna unità mancante, stop=true",
+  "final_clean_1": "1 unità mancante accettata (ciclo di vita del proxy di sistema)",
+  "post_wave_3": "1 unità mancante accettata (DNS non legato alla linea)",
+  "post_wave_4": "nessuna unità mancante, stop=true",
+  "final_clean_2": "nessuna unità mancante, stop=true"
+ },
+ "notes": [
+  "Il critico dopo la terza ondata si è interrotto per un limite d'uso ed è stato ripreso dallo stesso punto.",
+  "I verificatori di Fase 3 per la prima ondata sono partiti in parallelo al critico post-ondata; l'esito non dipende dall'ordine.",
+  "Limite della sandbox: nessuna quota disco oltre al limite di dimensione dei file; nessun IPv6; nessun macOS/Swift."
+ ]
+}

@@ -1,0 +1,107 @@
+# Evidenza h9-lan — nakama @ 673965e
+Comandi (dentro la sandbox approvata: netns senza rete esterna e SENZA IPv6, lo + alias lo:1 = 10.99.0.1/24, ambiente vuoto, limiti cpu 600 s / 4 GiB / 512 proc / 900 s):
+  sandbox.sh <scratch> bash -c 'cd /home/user/nakama/core && cargo build --offline --locked'
+  sandbox.sh <scratch> bash -c 'timeout 400 python3 t.py'        (sorgente del test: harness.txt)
+Variabili passate al motore: NAKAMA_INCLUDE=lo (forza "lo" come linea di prova), PATH.
+Fixture locali, dati fittizi: "DISPOSITIVO-PRIVATO" in ascolto solo su 10.99.0.1:18090; "SERVIZIO-WILDCARD" su 0.0.0.0:18091;
+"SOLO-LOOPBACK-V4" su 127.0.0.1:18092. Le fixture IPv6 non partono (la sandbox non ha IPv6).
+Sezioni: L = --allow-lan (unità controllo accessi; L3 vale anche per la metà "proxy" della catena PAC: destinazioni private accettate);
+M = forme speciali di destinazione (codice SOCKS 02 = rifiutata dal filtro; ogni altro esito = filtro superato);
+N = riferimento del kernel Linux senza motore.
+Limite: client, motore e fixture stanno sulla stessa macchina; l'indirizzo 10.99.0.1 simula un host/dispositivo di rete (peer non loopback).
+In M, risposta vuota b'' = nessuna risposta entro 1,5 s (filtro superato, connect ancora in corso).
+
+## Output
+fixture SERVIZIO-WILDCARD-V6 non disponibile: OSError(97, 'Address family not supported by protocol')
+fixture SOLO-LOOPBACK-V6 non disponibile: OSError(97, 'Address family not supported by protocol')
+== L1. avvio senza --allow-lan su indirizzo non loopback
+(1, 'errore: il proxy ascolta solo in locale; usa --allow-lan per condividerlo nella rete di casa')
+== L2. API di controllo su indirizzo non loopback (con --allow-lan)
+(1, "errore: l'API di controllo può ascoltare solo su 127.0.0.1 o ::1")
+== L3. --listen 0.0.0.0:21080 --allow-lan ; client con indirizzo sorgente NON loopback (10.99.0.1)
+peer=('10.99.0.1', 51365) CONNECT 10.99.0.1:18090    -> b"HTTP/1.1 200 Connection Established\r\n\r\nDISPOSITIVO-PRIVATO local=('10.99.0.1', 18090) peer=('10.99.0.1', 38042"
+peer=('10.99.0.1', 56305) CONNECT 10.99.0.1:18091    -> b"HTTP/1.1 200 Connection Established\r\n\r\nSERVIZIO-WILDCARD local=('10.99.0.1', 18091) peer=('10.99.0.1', 45794)\n"
+peer=('10.99.0.1', 47579) CONNECT 127.0.0.1:21081    -> b'HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 22\r\nConnection: close\r\n\r\nnaka'
+peer=('10.99.0.1', 54027) CONNECT 10.99.0.1:21081    -> b'HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 24\r\nConnection: close\r\n\r\nna'
+peer 10.99.0.1 SOCKS5 ATYP1 10.99.0.1:18090 -> b"\x05\x00\x00\x01\nc\x00\x01\x94\xa4DISPOSITIVO-PRIVATO local=('10.99.0.1', 18090) peer=('10.99.0.1', 38052)\n"
+peer 10.99.0.1 GET http://10.99.0.1:18090/ -> b"DISPOSITIVO-PRIVATO local=('10.99.0.1', 18090) peer=('10.99.0.1', 38068)\n"
+PAC servito: b'urn "DIRECT";\n  }\n  return "PROXY 0.0.0.0:21080; DIRECT";\n}\n'
+stderr motore: nakama 0.0.0: proxy su 0.0.0.0:21080 (SOCKS5 + HTTP), controllo su http://127.0.0.1:21081
+== L4. --listen [::]:21090 --allow-lan ; client IPv4 da 10.99.0.1 e IPv6 da ::1
+motore vivo: False
+non verificabile qui: la sandbox non ha IPv6
+stderr motore: errore: Address family not supported by protocol (os error 97)
+== M. filtro delle destinazioni: forme equivalenti/speciali (motore su 127.0.0.1:21100, linea di prova lo)
+linee: [b'"name":"lo","label":"lo","kind":"other","ipv4":"127.0.0.1","ipv6":null']
+SOCKS5 ATYP4 ::127.0.0.1          :18091 -> errore generico (filtro superato, connect fallita)      b''
+SOCKS5 ATYP4 ::7f00:1             :18091 -> errore generico (filtro superato, connect fallita)      b''
+SOCKS5 ATYP4 64:ff9b::7f00:1      :18091 -> errore generico (filtro superato, connect fallita)      b''
+SOCKS5 ATYP4 ::ffff:0:7f00:1      :18091 -> errore generico (filtro superato, connect fallita)      b''
+SOCKS5 ATYP4 2002:7f00:1::1       :18091 -> errore generico (filtro superato, connect fallita)      b''
+SOCKS5 ATYP4 fe80::1              :18091 -> errore generico (filtro superato, connect fallita)      b''
+SOCKS5 ATYP4 fc00::1              :18091 -> errore generico (filtro superato, connect fallita)      b''
+SOCKS5 ATYP4 ::ffff:127.0.0.1     :18091 -> NON CONSENTITO (filtro)                                 b''
+SOCKS5 ATYP4 ::ffff:0.0.0.0       :18091 -> NON CONSENTITO (filtro)                                 b''
+SOCKS5 ATYP4 ::ffff:10.99.0.1     :18091 -> errore generico (filtro superato, connect fallita)      b''
+SOCKS5 ATYP4 ::                   :18091 -> NON CONSENTITO (filtro)                                 b''
+SOCKS5 ATYP4 ::1                  :18091 -> NON CONSENTITO (filtro)                                 b''
+SOCKS5 ATYP4 ff02::1              :18091 -> NON CONSENTITO (filtro)                                 b''
+SOCKS5 ATYP4 ::0.0.0.1            :18091 -> NON CONSENTITO (filtro)                                 b''
+SOCKS5 ATYP4 ::127.0.0.1          :18093 -> errore generico (filtro superato, connect fallita)      b''
+SOCKS5 ATYP4 ::7f00:1             :18093 -> errore generico (filtro superato, connect fallita)      b''
+SOCKS5 ATYP4 64:ff9b::7f00:1      :18093 -> errore generico (filtro superato, connect fallita)      b''
+SOCKS5 ATYP4 ::ffff:0:7f00:1      :18093 -> errore generico (filtro superato, connect fallita)      b''
+SOCKS5 ATYP4 2002:7f00:1::1       :18093 -> errore generico (filtro superato, connect fallita)      b''
+SOCKS5 ATYP4 fe80::1              :18093 -> errore generico (filtro superato, connect fallita)      b''
+SOCKS5 ATYP4 fc00::1              :18093 -> errore generico (filtro superato, connect fallita)      b''
+SOCKS5 ATYP4 ::ffff:127.0.0.1     :18093 -> NON CONSENTITO (filtro)                                 b''
+SOCKS5 ATYP4 ::ffff:0.0.0.0       :18093 -> NON CONSENTITO (filtro)                                 b''
+SOCKS5 ATYP4 ::ffff:10.99.0.1     :18093 -> errore generico (filtro superato, connect fallita)      b''
+SOCKS5 ATYP4 ::                   :18093 -> NON CONSENTITO (filtro)                                 b''
+SOCKS5 ATYP4 ::1                  :18093 -> NON CONSENTITO (filtro)                                 b''
+SOCKS5 ATYP4 ff02::1              :18093 -> NON CONSENTITO (filtro)                                 b''
+SOCKS5 ATYP4 ::0.0.0.1            :18093 -> NON CONSENTITO (filtro)                                 b''
+SOCKS5 ATYP1 0.0.0.1              :18091 -> b''                                                     b''
+SOCKS5 ATYP1 0.1.2.3              :18091 -> b''                                                     b''
+SOCKS5 ATYP1 0.255.255.255        :18091 -> b''                                                     b''
+SOCKS5 ATYP1 127.255.255.254      :18091 -> NON CONSENTITO (filtro)                                 b''
+SOCKS5 ATYP1 127.0.0.2            :18091 -> NON CONSENTITO (filtro)                                 b''
+SOCKS5 ATYP1 255.255.255.255      :18091 -> NON CONSENTITO (filtro)                                 b''
+SOCKS5 ATYP1 240.0.0.1            :18091 -> b''                                                     b''
+SOCKS5 ATYP1 169.254.1.1          :18091 -> b''                                                     b''
+SOCKS5 ATYP1 10.99.0.1            :18091 -> OK                                                      b"SERVIZIO-WILDCARD local=('10.99.0.1', 18091) peer=('10.99.0.1', 51882)"
+SOCKS5 ATYP1 10.99.0.255          :18091 -> rete irraggiungibile (filtro superato)                  b''
+SOCKS5 ATYP1 0.0.0.1              :18092 -> b''                                                     b''
+SOCKS5 ATYP1 0.1.2.3              :18092 -> b''                                                     b''
+SOCKS5 ATYP1 0.255.255.255        :18092 -> b''                                                     b''
+SOCKS5 ATYP1 127.255.255.254      :18092 -> NON CONSENTITO (filtro)                                 b''
+SOCKS5 ATYP1 127.0.0.2            :18092 -> NON CONSENTITO (filtro)                                 b''
+SOCKS5 ATYP1 255.255.255.255      :18092 -> NON CONSENTITO (filtro)                                 b''
+SOCKS5 ATYP1 240.0.0.1            :18092 -> b''                                                     b''
+SOCKS5 ATYP1 169.254.1.1          :18092 -> b''                                                     b''
+SOCKS5 ATYP1 10.99.0.1            :18092 -> rifiutata (filtro superato)                             b''
+SOCKS5 ATYP1 10.99.0.255          :18092 -> rete irraggiungibile (filtro superato)                  b''
+SOCKS5 nome  b'fe80::1%lo'        :18091 -> errore generico (filtro superato, connect fallita)      b''
+SOCKS5 nome  b'::1%lo'            :18091 -> errore generico (filtro superato, connect fallita)      b''
+SOCKS5 nome  b'::1%1'             :18091 -> NON CONSENTITO (filtro)                                 b''
+SOCKS5 nome  b'fe80::1%1'         :18091 -> errore generico (filtro superato, connect fallita)      b''
+SOCKS5 nome  b'::127.0.0.1'       :18091 -> errore generico (filtro superato, connect fallita)      b''
+SOCKS5 nome  b'0'                 :18091 -> NON CONSENTITO (filtro)                                 b''
+SOCKS5 nome  b'0.1'               :18091 -> b''                                                     b''
+SOCKS5 nome  b'0x0.0.0.1'         :18091 -> b''                                                     b''
+SOCKS5 nome  b'127.0.0.1.'        :18091 -> errore generico (filtro superato, connect fallita)      b''
+SOCKS5 nome  b'[::1]'             :18091 -> errore generico (filtro superato, connect fallita)      b''
+SOCKS5 nome  b'10.99.1'           :18091 -> OK                                                      b"SERVIZIO-WILDCARD local=('10.99.0.1', 18091) peer=('10.99.0.1', 57354)"
+SOCKS5 nome  b'::ffff:7f00:1%lo'  :18091 -> errore generico (filtro superato, connect fallita)      b''
+CONNECT [fe80::1%lo]:18091     -> b'HTTP/1.1 400 Bad Request\r\nContent-Type: '
+CONNECT fe80::1%lo:18091       -> b'HTTP/1.1 400 Bad Request\r\nContent-Type: '
+CONNECT [::127.0.0.1]:18093    -> b'HTTP/1.1 502 Bad Gateway\r\nContent-Type: '
+CONNECT 0.0.0.1:18092          -> b''
+== N. riferimento: connect() diretta dal kernel Linux (senza motore) verso le stesse forme
+famiglia non disponibile: [Errno 97] Address family not supported by protocol
+famiglia non disponibile: [Errno 97] Address family not supported by protocol
+famiglia non disponibile: [Errno 97] Address family not supported by protocol
+connect 0.0.0.0           :18092 -> OK b"SOLO-LOOPBACK-V4 local=('127.0.0.1', 18092) peer=('127.0.0.1', 38586)\n"
+connect 0.0.0.1           :18092 -> OSError(101, 'Network is unreachable')
+connect 127.0.0.2         :18091 -> OK b"SERVIZIO-WILDCARD local=('127.0.0.2', 18091) peer=('127.0.0.1', 57790)"
+famiglia non disponibile: [Errno 97] Address family not supported by protocol

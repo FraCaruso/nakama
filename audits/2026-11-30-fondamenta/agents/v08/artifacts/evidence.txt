@@ -1,0 +1,129 @@
+# Evidenza v08 (riproduzione indipendente, tutta dentro sandbox.sh; motore @673965e, build release, NAKAMA_INCLUDE=lo)
+Comando 1: sandbox.sh <scratch> bash -c 'cd /home/user/nakama/core && cargo build --offline --locked --release; cd <scratch> && NAKAMA_INCLUDE=lo python3 drive.py $CARGO_TARGET_DIR/release/nakama'
+Input: 10 x 'CONNECT 10.99.0.1:<porta> HTTP/1.1\r\nHost: ...\r\n\r\n' al proxy 127.0.0.1:18080, lettura del 200, close() del client. 19002 = server che chiude su EOF (controllo); 19001 = server che accetta e non chiude mai. fd/thread da /proc/<pid>, active da GET /status su 127.0.0.1:18081.
+Output:
+   Compiling nakama v0.0.0 (/home/user/nakama/core)
+    Finished `release` profile [optimized] target(s) in 7.02s
+baseline: fd=5 threads=5 active=[('lo', 0)]
+control replies {'HTTP/1.1 200 Connection Established'}
+CONTROL (server closes on EOF), clients closed, +3s: fd=5 threads=5 active=[('lo', 0)]
+test replies {'HTTP/1.1 200 Connection Established'}
+TEST (server never closes), clients closed, +6s: fd=45 threads=15 active=[('lo', 10)]
+TEST, clients closed, +26s (still retained?): fd=46 threads=16 active=[('lo', 10)]
+after remote server closes: fd=5 threads=5 active=[('lo', 0)]
+
+Comando 2 (limite fd del motore ridotto a 128 come sostituto in scala): sandbox.sh <scratch> bash -c 'NAKAMA_INCLUDE=lo python3 drive2.py $CARGO_TARGET_DIR/release/nakama'
+Input: 40 CONNECT verso 19001 abbandonati dal client; poi un CONNECT legittimo verso 19002 (server eco) che invia 'ping'.
+Output:
+engine nofile limit 128 (scaled-down stand-in); baseline fd 5 legit: 'HTTP/1.1 200 Connection Established' echo=b'ping'
+after 40 abandoned connections (all clients closed): fd 124 remote still holding 40
+  legit attempt: 'HTTP/1.1 200 Connection Established' echo=b''
+  legit attempt: 'HTTP/1.1 200 Connection Established' echo=b''
+  legit attempt: 'HTTP/1.1 200 Connection Established' echo=b''
+after remote closes: fd 5 legit: 'HTTP/1.1 200 Connection Established' echo=b'ping'
+
+## drive.py
+import socket, subprocess, sys, time, os, threading, json, urllib.request
+eng = sys.argv[1]
+N = 10
+held = []
+def server(port, close_on_eof):
+    ls = socket.socket(); ls.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    ls.bind(("10.99.0.1", port)); ls.listen(64)
+    def loop():
+        while True:
+            c, _ = ls.accept()
+            if close_on_eof:
+                def h(c=c):
+                    while c.recv(4096): pass
+                    c.close()
+                threading.Thread(target=h, daemon=True).start()
+            else:
+                held.append(c)   # never read, never close
+    threading.Thread(target=loop, daemon=True).start()
+server(19002, True); server(19001, False)
+p = subprocess.Popen([eng, "run", "--listen", "127.0.0.1:18080", "--control", "127.0.0.1:18081"],
+                     env={"NAKAMA_INCLUDE": "lo"}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+time.sleep(3)
+def stat(label):
+    fd = len(os.listdir(f"/proc/{p.pid}/fd")); th = len(os.listdir(f"/proc/{p.pid}/task"))
+    s = socket.create_connection(("127.0.0.1", 18081)); s.sendall(b"GET /status HTTP/1.1\r\nHost: 127.0.0.1:18081\r\n\r\n")
+    d = b""
+    while True:
+        b = s.recv(65536)
+        if not b: break
+        d += b
+    body = d.split(b"\r\n\r\n", 1)[1].decode()
+    try:
+        j = json.loads(body); act = [(l.get("name"), l.get("active")) for l in j.get("lines", [])]
+    except Exception as e:
+        act = body[:300]
+    print(f"{label}: fd={fd} threads={th} active={act}", flush=True)
+def burst(port):
+    r = set()
+    for _ in range(N):
+        s = socket.create_connection(("127.0.0.1", 18080))
+        s.sendall(f"CONNECT 10.99.0.1:{port} HTTP/1.1\r\nHost: 10.99.0.1:{port}\r\n\r\n".encode())
+        r.add(s.recv(4096).split(b"\r\n")[0].decode()); s.close()
+    return r
+stat("baseline")
+print("control replies", burst(19002)); time.sleep(3); stat("CONTROL (server closes on EOF), clients closed, +3s")
+print("test replies", burst(19001)); time.sleep(6); stat("TEST (server never closes), clients closed, +6s")
+time.sleep(20); stat("TEST, clients closed, +26s (still retained?)")
+for c in held: c.close()
+time.sleep(2); stat("after remote server closes")
+p.kill()
+
+## drive2.py
+import socket, subprocess, sys, time, os, threading
+eng = sys.argv[1]
+held = []
+def server(port, close_on_eof):
+    ls = socket.socket(); ls.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    ls.bind(("10.99.0.1", port)); ls.listen(128)
+    def loop():
+        while True:
+            c, _ = ls.accept()
+            if close_on_eof:
+                def h(c=c):
+                    try:
+                        while True:
+                            d = c.recv(4096)
+                            if not d: break
+                            c.sendall(d)
+                    except OSError: pass
+                    c.close()
+                threading.Thread(target=h, daemon=True).start()
+            else:
+                held.append(c)
+    threading.Thread(target=loop, daemon=True).start()
+server(19002, True); server(19001, False)
+p = subprocess.Popen(["prlimit", "--nofile=128", eng, "run", "--listen", "127.0.0.1:18080", "--control", "127.0.0.1:18081"],
+                     env={"NAKAMA_INCLUDE": "lo", "PATH": "/usr/bin:/bin"}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+time.sleep(3)
+def fds(): return len(os.listdir(f"/proc/{p.pid}/fd"))
+def legit():
+    try:
+        s = socket.create_connection(("127.0.0.1", 18080), timeout=5); s.settimeout(5)
+        s.sendall(b"CONNECT 10.99.0.1:19002 HTTP/1.1\r\nHost: x\r\n\r\n")
+        st = s.recv(4096).split(b"\r\n")[0].decode()
+        s.sendall(b"ping"); e = s.recv(16); s.close()
+        return f"{st!r} echo={e!r}"
+    except Exception as ex:
+        return f"FAIL {type(ex).__name__}: {ex}"
+print("engine nofile limit 128 (scaled-down stand-in); baseline fd", fds(), "legit:", legit(), flush=True)
+for i in range(40):
+    try:
+        s = socket.create_connection(("127.0.0.1", 18080), timeout=5); s.settimeout(5)
+        s.sendall(b"CONNECT 10.99.0.1:19001 HTTP/1.1\r\nHost: x\r\n\r\n")
+        try: s.recv(4096)
+        except Exception: pass
+        s.close()
+    except Exception: pass
+time.sleep(3)
+print("after 40 abandoned connections (all clients closed): fd", fds(), "remote still holding", len(held), flush=True)
+for i in range(3): print("  legit attempt:", legit(), flush=True)
+for c in held: c.close()
+time.sleep(3)
+print("after remote closes: fd", fds(), "legit:", legit(), flush=True)
+p.kill()

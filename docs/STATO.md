@@ -1,7 +1,7 @@
 # Stato del progetto e prossimi passi
 
 > Passaggio di consegne per riprendere il lavoro in Claude Code. Aggiornare questo file a ogni
-> sessione (cosa è stato fatto, cosa manca, decisioni prese). Ultimo aggiornamento: 2026-11-30.
+> sessione (cosa è stato fatto, cosa manca, decisioni prese). Ultimo aggiornamento: 2026-12-02.
 
 ## Da dove nasce
 
@@ -62,21 +62,53 @@ Accettati per la v0.1 (da motivare nella PR):
   Internet che hanno già).
 - `semantic-release` installato con `npx` a versione major fissata, non esatta.
 
+## Audit completo (2026-11-30 → 2026-12-02)
+
+Fatto con la skill `security-audit`, profilo `standard`, sul commit `673965e`. Rapporto in
+`audits/2026-11-30-fondamenta/` (`REPORT.md`, `FINDINGS-DETAIL.md`, `NEEDS-VALIDATION.md`,
+`findings.json`, `coverage-ledger.json`). 26 unità di copertura, 16 candidati: 5 confermati,
+9 da validare, 2 respinti. Nessun difetto alto o critico.
+
+Confermati (riprodotti in sandbox, **non ancora corretti**):
+
+| # | Gravità | Dove | Problema |
+|---|---|---|---|
+| C1 | Media | `core/src/proxy.rs` `handle_http` → `relay` | Proxy HTTP in chiaro: le richieste successive sulla stessa connessione arrivano al primo server |
+| C2 | Bassa | `core/src/engine.rs` `Engine::connect` | Una destinazione scelta dal client fa segnare come guasta una linea a scelta |
+| C3 | Bassa | `core/src/proxy.rs` `relay` | Slot, thread e descrittori trattenuti dopo la chiusura del client |
+| C4 | Bassa | `core/src/proxy.rs` `serve` | Tetto di 2048 connessioni sopra il limite di descrittori; 200 seguito da chiusura, CPU al 100% |
+| C5 | Bassa | `scripts/check-no-telemetry.sh` | Il controllo «nessuna telemetria» si aggira in quattro modi |
+
+Da validare sul Mac o su GitHub (piani di prova in `NEEDS-VALIDATION.md`): V1 PAC di sistema su
+porta fissa occupabile da altri; V2 PAC che resta dopo «Esci»; V3 quoting della shell da
+amministratore con segni combinanti Unicode; V4 uscita dal tunnel con VPN attiva; V5 pagina web
+verso la rete privata senza i controlli del browser; V6 indirizzi propri del Mac non filtrati;
+V7–V8 `watch.yml`; V9 plugin `ui-ux-pro-max` non fissato in `.claude/settings.json`.
+
 ## Da fare — prossima sessione
 
-1. ~~Verificare la CI al primo push~~ — fatto: tutti i job verdi su `macos-latest` (build Swift,
-   XCTest, DMG da ~1,1 MB). PR: https://github.com/FraCaruso/nakama/pull/1
-2. Provare l'app sul Mac di Francesco con Wi-Fi + iPhone USB + Ethernet: linee rilevate, grafici,
-   failover staccando il Wi-Fi, speed test.
-3. **Audit completo** con la skill `security-audit` (modalità completa) → report in
-   `audits/2026-11-30-fondamenta/` → riepilogo nella PR → togliere la PR dalla bozza.
+1. **Correggere C1** (obbligatorio prima di togliere la PR dalla bozza), poi C2–C5. C3 e C4 si
+   correggono insieme (timeout nel relay, `RLIMIT_NOFILE`, pausa dopo un errore di accept).
+   Correggere comunque il quoting di V3 (sostituzione letterale o lista di caratteri ammessi).
+2. Francesco, sul Mac: provare l'app con Wi-Fi + iPhone USB + Ethernet (linee, grafici, failover,
+   speed test) e fare le prove V1–V6 di `NEEDS-VALIDATION.md`.
+3. Dopo le correzioni: nuovo passaggio di audit sulle unità cambiate, riepilogo nella PR #1,
+   PR fuori dalla bozza.
 4. Francesco: protezione di `main` (check obbligatori `test`, `test-linux`, `audit-basic`,
    `audit-completo`), tag `v0.0.0` sul commit iniziale `7b157c3` (così la prima release è
-   `v0.1.0` e non `v1.0.0`; dalla sessione cloud il push dei tag è bloccato), secret `WATCH_TOKEN`.
+   `v0.1.0` e non `v1.0.0`; dalla sessione cloud il push dei tag è bloccato), secret `WATCH_TOKEN`
+   (solo dopo aver corretto V7–V8).
 5. Merge → prima release `v0.1.0` con DMG.
+
+Nota sui branch: la sessione cloud del 2026-12-02 poteva pubblicare solo su
+`capsule-claud/vibrant-gates-p9arab` (nome imposto dalla sessione, non scelto): l'audit è in una
+PR in bozza da quel branch verso `fondamenta`.
 
 ## Backlog
 
+- Irrobustimenti dall'audit (sezione 6 di `REPORT.md`): identità del motore su `/status`, registro e
+  ripristino dello stato PAC per servizio, documentazione di `--allow-lan`, file `.sha256` con
+  percorso relativo, sonde dichiarate nel README, versioni fissate in `audit.yml` e `release.yml`.
 - Icona dell'app (AppIcon) e immagine di sfondo del DMG.
 - Helper privilegiato (SMAppService) per non chiedere la password a ogni attivazione — richiede firma.
 - Firma Developer ID + notarizzazione quando ci sarà l'account Apple.
