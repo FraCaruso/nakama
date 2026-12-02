@@ -1,0 +1,121 @@
+# Evidenza v09 (riproduzione indipendente; tutto dentro sandbox.sh, commit 673965e)
+Build: sandbox.sh <scratch> bash -c 'cd /home/user/nakama/core && cargo build --offline --locked --release'
+Comando: sandbox.sh <scratch> bash -c 'cd <scratch> && python3 -I drive.py $CARGO_TARGET_DIR/release/nakama <LIMITE>'  (LIMITE = 128, 64, 130)
+Input: motore avviato con 'prlimit --nofile=<LIMITE> nakama run --listen 127.0.0.1:18080 --control 127.0.0.1:18081' e NAKAMA_INCLUDE=lo;
+  ogni client invia 'CONNECT 10.99.0.1:19001 HTTP/1.1' e resta aperto (server finto che accetta e tiene aperto: connessioni vive, nessuna dipendenza dal difetto di mezza chiusura);
+  poi 3 connessioni CONNECT nuove; poi 12 connessioni TCP inattive verso il proxy; CPU letta da /proc/<pid>/stat; stato da GET /status.
+
+## Driver (drive.py)
+import os, socket, subprocess, sys, threading, time, json
+BIN, LIMIT = sys.argv[1], int(sys.argv[2])
+PROXY=("127.0.0.1",18080); CTRL=("127.0.0.1",18081); UP=("10.99.0.1",19001)
+# upstream: accetta e tiene aperto (server remoto normale, connessione viva)
+ls=socket.socket(); ls.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); ls.bind(UP); ls.listen(256)
+held=[]
+def acc():
+    while True:
+        try: c,_=ls.accept(); held.append(c)
+        except OSError: return
+threading.Thread(target=acc,daemon=True).start()
+eng=subprocess.Popen(["prlimit",f"--nofile={LIMIT}",BIN,"run","--listen","127.0.0.1:18080","--control","127.0.0.1:18081"],
+    env={"NAKAMA_INCLUDE":"lo","PATH":"/usr/bin:/bin"},stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+time.sleep(1.5)
+pid=eng.pid
+def fds(): return len(os.listdir(f"/proc/{pid}/fd"))
+def threads(): return len(os.listdir(f"/proc/{pid}/task"))
+def cpu():
+    f=open(f"/proc/{pid}/stat").read().rsplit(")",1)[1].split()
+    return (int(f[11])+int(f[12]))/os.sysconf("SC_CLK_TCK")
+def status():
+    try:
+        s=socket.create_connection(CTRL,timeout=3); s.sendall(b"GET /status HTTP/1.1\r\nHost: 127.0.0.1:18081\r\n\r\n")
+        d=b""
+        while True:
+            b=s.recv(65536)
+            if not b: break
+            d+=b
+        s.close(); body=d.split(b"\r\n\r\n",1)[1].decode()
+        j=json.loads(body); return "lines="+str([(l.get("name"),l.get("active")) for l in j.get("lines",[])])
+    except Exception as e: return f"ERR {type(e).__name__}: {e}"
+def connect_one():
+    s=socket.create_connection(PROXY,timeout=5)
+    s.sendall(f"CONNECT {UP[0]}:{UP[1]} HTTP/1.1\r\nHost: {UP[0]}:{UP[1]}\r\n\r\n".encode())
+    s.settimeout(3)
+    try: line=s.recv(4096).split(b"\r\n")[0].decode()
+    except Exception as e: line=f"ERR {e}"
+    # dopo la risposta: il proxy tiene aperto o chiude?
+    s.settimeout(1.0)
+    try:
+        b=s.recv(1); state="CHIUSA dal proxy" if b==b"" else "dati"
+    except socket.timeout: state="aperta"
+    except OSError as e: state=f"CHIUSA ({e.__class__.__name__})"
+    return s,line,state
+print(f"limite fd motore={LIMIT} MAX_CONNECTIONS=2048")
+print(f"base: fd={fds()} thread={threads()} {status()}")
+live=[]; 
+for i in range(60):
+    s,line,state=connect_one()
+    if state!="aperta":
+        print(f"connessione #{i}: risposta='{line}' -> {state}; fd={fds()}")
+        s.close(); break
+    live.append(s)
+print(f"connessioni vive tenute dal proxy (client e server aperti): {len(live)}; fd={fds()} thread={threads()}")
+print("stato:",status())
+for k in range(3):
+    s,line,state=connect_one(); print(f"nuova connessione legittima #{k}: '{line}' -> {state}"); s.close()
+time.sleep(0.5)
+c0=cpu(); time.sleep(2); print(f"CPU motore in 2 s prima della saturazione: {cpu()-c0:.2f} s; fd={fds()}")
+idle=[]
+for i in range(12):
+    try: idle.append(socket.create_connection(PROXY,timeout=2))
+    except Exception as e: print("idle",i,e); break
+time.sleep(0.5)
+c0=cpu(); time.sleep(2); print(f"con {len(idle)} connessioni TCP inattive in piu': fd={fds()}/{LIMIT}; CPU motore in 2 s = {cpu()-c0:.2f} s")
+time.sleep(3)  # lascia girare un refresh
+print("stato a descrittori saturi:",status())
+for s in idle+live: s.close()
+for c in held: c.close()
+time.sleep(3)
+c0=cpu(); time.sleep(1); print(f"dopo il rilascio: fd={fds()} thread={threads()} CPU in 1 s={cpu()-c0:.2f} s {status()}")
+eng.kill(); ls.close()
+
+## Output
+limite fd motore=128 MAX_CONNECTIONS=2048
+base: fd=6 thread=6 lines=[('lo', 0)]
+connessione #20: risposta='HTTP/1.1 502 Bad Gateway' -> CHIUSA dal proxy; fd=126
+connessioni vive tenute dal proxy (client e server aperti): 20; fd=126 thread=46
+stato: lines=[('lo', 20)]
+nuova connessione legittima #0: 'HTTP/1.1 502 Bad Gateway' -> CHIUSA dal proxy
+nuova connessione legittima #1: 'HTTP/1.1 502 Bad Gateway' -> CHIUSA dal proxy
+nuova connessione legittima #2: 'HTTP/1.1 502 Bad Gateway' -> CHIUSA dal proxy
+CPU motore in 2 s prima della saturazione: 0.00 s; fd=125
+con 12 connessioni TCP inattive in piu': fd=127/128; CPU motore in 2 s = 1.99 s
+stato a descrittori saturi: lines=[]
+dopo il rilascio: fd=5 thread=5 CPU in 1 s=0.00 s lines=[('lo', 0)]
+---
+limite fd motore=64 MAX_CONNECTIONS=2048
+base: fd=6 thread=6 lines=[('lo', 0)]
+connessione #9: risposta='HTTP/1.1 200 Connection Established' -> CHIUSA dal proxy; fd=60
+connessioni vive tenute dal proxy (client e server aperti): 9; fd=60 thread=24
+stato: lines=[('lo', 9)]
+nuova connessione legittima #0: 'HTTP/1.1 200 Connection Established' -> CHIUSA dal proxy
+nuova connessione legittima #1: 'HTTP/1.1 200 Connection Established' -> CHIUSA dal proxy
+nuova connessione legittima #2: 'HTTP/1.1 200 Connection Established' -> CHIUSA dal proxy
+CPU motore in 2 s prima della saturazione: 0.00 s; fd=59
+con 12 connessioni TCP inattive in piu': fd=63/64; CPU motore in 2 s = 1.96 s
+stato a descrittori saturi: lines=[]
+dopo il rilascio: fd=6 thread=6 CPU in 1 s=0.00 s lines=[('lo', 0)]
+---
+limite fd motore=130 MAX_CONNECTIONS=2048
+base: fd=6 thread=6 lines=[('lo', 0)]
+connessione #20: risposta='HTTP/1.1 200 Connection Established' -> CHIUSA dal proxy; fd=126
+connessioni vive tenute dal proxy (client e server aperti): 20; fd=126 thread=46
+stato: lines=[('lo', 20)]
+nuova connessione legittima #0: 'HTTP/1.1 200 Connection Established' -> CHIUSA dal proxy
+nuova connessione legittima #1: 'HTTP/1.1 200 Connection Established' -> CHIUSA dal proxy
+nuova connessione legittima #2: 'HTTP/1.1 200 Connection Established' -> CHIUSA dal proxy
+CPU motore in 2 s prima della saturazione: 0.00 s; fd=125
+con 12 connessioni TCP inattive in piu': fd=129/130; CPU motore in 2 s = 1.96 s
+stato a descrittori saturi: lines=[]
+dopo il rilascio: fd=5 thread=5 CPU in 1 s=0.01 s lines=[('lo', 0)]
+---

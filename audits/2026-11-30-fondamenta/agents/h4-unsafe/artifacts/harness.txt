@@ -1,0 +1,141 @@
+===== h/run.sh =====
+set -e
+cd "$(dirname "$0")"
+gcc -O0 -o abi_c abi.c && ./abi_c > abi_c.txt
+rustc --edition 2021 -g -O -o harness main.rs 2>&1 | tail -5
+./harness abi > abi_rs.txt
+echo "== ABI C (glibc, $(uname -m)) =="; cat abi_c.txt
+echo "== ABI Rust (core/src/sys.rs) =="; cat abi_rs.txt
+if diff abi_c.txt abi_rs.txt >/dev/null; then echo "DIFF ABI: nessuna differenza"; else echo "DIFF ABI:"; diff abi_c.txt abi_rs.txt || true; fi
+echo "== runtime =="; ./harness run
+echo "== valgrind =="; valgrind -q --error-exitcode=9 --leak-check=full --show-leak-kinds=definite,indirect --track-fds=yes ./harness run > vg.out 2> vg.err; echo "exit valgrind=$?"; grep -v "^ifaddr\|^ok\|fd aperti" vg.out | head -5 || true; tail -40 vg.err
+
+===== h/run2.sh =====
+set -e
+cd "$(dirname "$0")"
+rustc --edition 2021 -g -O -o tharness t.rs 2>/dev/null
+echo "== timeout (listener con backlog 0 saturato, SYN scartati) =="
+python3 t.py ./tharness
+
+===== h/extra.rs =====
+
+// ---- HARNESS (aggiunto in coda alla copia di core/src/sys.rs; il sorgente sopra è invariato) ----
+pub fn abi_dump() {
+    use std::mem::{align_of, offset_of, size_of};
+    println!("AF_INET={} AF_INET6={} SOCK_STREAM={} SOCK_FLAGS={} SOL_SOCKET={} SO_ERROR={} SO_BINDTODEVICE={} F_GETFL={} F_SETFL={} O_NONBLOCK={} EINPROGRESS={} EPERM={} IFF_UP={} IFF_LOOPBACK={} IFF_RUNNING={} POLLOUT={}",
+        AF_INET, AF_INET6, SOCK_STREAM, SOCK_FLAGS, SOL_SOCKET, SO_ERROR, SO_BINDTODEVICE, F_GETFL, F_SETFL, O_NONBLOCK, EINPROGRESS, EPERM, IFF_UP, IFF_LOOPBACK, IFF_RUNNING, POLLOUT);
+    println!("sizeof socklen_t={} nfds_t={}", size_of::<socklen_t>(), size_of::<nfds_t>());
+    println!("sockaddr size={} align={} sa_family@{} sa_data@{}", size_of::<sockaddr>(), align_of::<sockaddr>(), offset_of!(sockaddr, sa_family), offset_of!(sockaddr, sa_data));
+    println!("sockaddr_in size={} align={} sin_family@{} sin_port@{} sin_addr@{}", size_of::<sockaddr_in>(), align_of::<sockaddr_in>(), offset_of!(sockaddr_in, sin_family), offset_of!(sockaddr_in, sin_port), offset_of!(sockaddr_in, sin_addr));
+    println!("sockaddr_in6 size={} align={} sin6_family@{} sin6_port@{} sin6_flowinfo@{} sin6_addr@{} sin6_scope_id@{}", size_of::<sockaddr_in6>(), align_of::<sockaddr_in6>(), offset_of!(sockaddr_in6, sin6_family), offset_of!(sockaddr_in6, sin6_port), offset_of!(sockaddr_in6, sin6_flowinfo), offset_of!(sockaddr_in6, sin6_addr), offset_of!(sockaddr_in6, sin6_scope_id));
+    println!("ifaddrs size={} align={} ifa_next@{} ifa_name@{} ifa_flags@{} ifa_addr@{} ifa_netmask@{} ifa_dstaddr@{} ifa_data@{}", size_of::<ifaddrs>(), align_of::<ifaddrs>(), offset_of!(ifaddrs, ifa_next), offset_of!(ifaddrs, ifa_name), offset_of!(ifaddrs, ifa_flags), offset_of!(ifaddrs, ifa_addr), offset_of!(ifaddrs, ifa_netmask), offset_of!(ifaddrs, ifa_dstaddr), offset_of!(ifaddrs, ifa_data));
+    println!("pollfd size={} align={} fd@{} events@{} revents@{}", size_of::<pollfd>(), align_of::<pollfd>(), offset_of!(pollfd, fd), offset_of!(pollfd, events), offset_of!(pollfd, revents));
+}
+
+===== h/abi.c =====
+#define _GNU_SOURCE
+#include <stdio.h>
+#include <stddef.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <poll.h>
+#include <fcntl.h>
+#include <errno.h>
+#define O(t,f) (int)offsetof(t,f)
+#define A(t) (int)_Alignof(t)
+#define Z(t) (int)sizeof(t)
+int main(void){
+printf("AF_INET=%d AF_INET6=%d SOCK_STREAM=%d SOCK_FLAGS=%d SOL_SOCKET=%d SO_ERROR=%d SO_BINDTODEVICE=%d F_GETFL=%d F_SETFL=%d O_NONBLOCK=%d EINPROGRESS=%d EPERM=%d IFF_UP=%d IFF_LOOPBACK=%d IFF_RUNNING=%d POLLOUT=%d\n",
+ AF_INET,AF_INET6,SOCK_STREAM,SOCK_CLOEXEC,SOL_SOCKET,SO_ERROR,SO_BINDTODEVICE,F_GETFL,F_SETFL,O_NONBLOCK,EINPROGRESS,EPERM,IFF_UP,IFF_LOOPBACK,IFF_RUNNING,POLLOUT);
+printf("sizeof socklen_t=%d nfds_t=%d\n",Z(socklen_t),Z(nfds_t));
+printf("sockaddr size=%d align=%d sa_family@%d sa_data@%d\n",Z(struct sockaddr),A(struct sockaddr),O(struct sockaddr,sa_family),O(struct sockaddr,sa_data));
+printf("sockaddr_in size=%d align=%d sin_family@%d sin_port@%d sin_addr@%d\n",Z(struct sockaddr_in),A(struct sockaddr_in),O(struct sockaddr_in,sin_family),O(struct sockaddr_in,sin_port),O(struct sockaddr_in,sin_addr));
+printf("sockaddr_in6 size=%d align=%d sin6_family@%d sin6_port@%d sin6_flowinfo@%d sin6_addr@%d sin6_scope_id@%d\n",Z(struct sockaddr_in6),A(struct sockaddr_in6),O(struct sockaddr_in6,sin6_family),O(struct sockaddr_in6,sin6_port),O(struct sockaddr_in6,sin6_flowinfo),O(struct sockaddr_in6,sin6_addr),O(struct sockaddr_in6,sin6_scope_id));
+printf("ifaddrs size=%d align=%d ifa_next@%d ifa_name@%d ifa_flags@%d ifa_addr@%d ifa_netmask@%d ifa_dstaddr@%d ifa_data@%d\n",Z(struct ifaddrs),A(struct ifaddrs),O(struct ifaddrs,ifa_next),O(struct ifaddrs,ifa_name),O(struct ifaddrs,ifa_flags),O(struct ifaddrs,ifa_addr),O(struct ifaddrs,ifa_netmask),O(struct ifaddrs,ifa_dstaddr),O(struct ifaddrs,ifa_data));
+printf("pollfd size=%d align=%d fd@%d events@%d revents@%d\n",Z(struct pollfd),A(struct pollfd),O(struct pollfd,fd),O(struct pollfd,events),O(struct pollfd,revents));
+return 0;}
+
+===== h/main.rs =====
+#[path = "sys_h.rs"]
+mod sys;
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener};
+use std::time::Duration;
+fn nfd() -> usize { std::fs::read_dir("/proc/self/fd").unwrap().count() }
+fn main() {
+    let mode = std::env::args().nth(1).unwrap_or_default();
+    if mode == "abi" { sys::abi_dump(); return; }
+    let addrs = sys::interface_addresses().unwrap();
+    for a in &addrs { println!("ifaddr {} flags={:#x} {} mask={:?} idx={}", a.name, a.flags, a.addr, a.netmask, sys::interface_index(&a.name)); }
+    for _ in 0..200 { let _ = sys::interface_addresses().unwrap(); }
+    println!("interface_index(\"\")={} (\"nope0\")={} (con NUL)={}", sys::interface_index(""), sys::interface_index("nope0"), sys::interface_index("a\0b"));
+    let l4 = TcpListener::bind("127.0.0.1:0").unwrap();
+    let l6 = TcpListener::bind("[::1]:0").ok();
+    let lo = sys::BindTarget { name: "lo".into(), index: sys::interface_index("lo"), ipv4: Some(Ipv4Addr::LOCALHOST), ipv6: Some(Ipv6Addr::LOCALHOST) };
+    let bad = sys::BindTarget { name: "nope0".into(), index: 0, ipv4: None, ipv6: None };
+    let nul = sys::BindTarget { name: "l\0o".into(), index: 0, ipv4: None, ipv6: None };
+    let empty = sys::BindTarget { name: "".into(), index: 0, ipv4: None, ipv6: None };
+    let long = sys::BindTarget { name: "lo_nome_molto_piu_lungo_di_ifnamsiz".into(), index: 0, ipv4: None, ipv6: None };
+    let ok4 = l4.local_addr().unwrap();
+    let refused: SocketAddr = "127.0.0.1:1".parse().unwrap();
+    let hole: SocketAddr = "10.99.0.77:9".parse().unwrap();
+    let base = nfd();
+    println!("fd aperti iniziali={}", base);
+    let mut cases: Vec<(&str, &sys::BindTarget, SocketAddr, u64)> = vec![
+        ("ok-v4-lo", &lo, ok4, 500), ("rifiutata", &lo, refused, 500), ("buco-nero-timeout", &lo, hole, 200),
+        ("timeout-zero", &lo, hole, 0), ("iface-inesistente", &bad, ok4, 500), ("nome-con-NUL", &nul, ok4, 500),
+        ("nome-vuoto", &empty, ok4, 500), ("nome-lungo", &long, ok4, 500),
+    ];
+    if let Some(l) = &l6 { cases.push(("ok-v6-lo", &lo, l.local_addr().unwrap(), 500)); }
+    for (label, t, a, ms) in &cases {
+        for i in 0..50 {
+            let r = sys::connect_via(t, *a, Duration::from_millis(*ms));
+            if i == 0 {
+                match &r {
+                    Ok(s) => println!("{label}: OK locale={:?} peer={:?} nonblocking_rimosso={}", s.local_addr().unwrap(), s.peer_addr().unwrap(), {
+                        s.set_read_timeout(Some(Duration::from_millis(30))).unwrap();
+                        use std::io::Read; let mut b=[0u8;1]; let mut s2 = s; matches!(s2.read(&mut b), Err(e) if e.kind()==std::io::ErrorKind::WouldBlock || e.kind()==std::io::ErrorKind::TimedOut) }),
+                    Err(e) => println!("{label}: ERR kind={:?} os={:?}", e.kind(), e.raw_os_error()),
+                }
+            }
+            drop(r);
+            if *ms == 200 && i >= 2 { break; }
+        }
+        println!("{label}: fd aperti dopo 50 giri={} (delta {})", nfd(), nfd() as isize - base as isize);
+    }
+}
+
+===== h/t.rs =====
+#[path = "sys_h.rs"]
+mod sys;
+use std::net::{Ipv4Addr, SocketAddr};
+use std::time::{Duration, Instant};
+fn nfd() -> usize { std::fs::read_dir("/proc/self/fd").unwrap().count() }
+fn main() {
+    let port: u16 = std::env::args().nth(1).unwrap().parse().unwrap();
+    let a: SocketAddr = (Ipv4Addr::LOCALHOST, port).into();
+    let lo = sys::BindTarget { name: "lo".into(), index: 1, ipv4: Some(Ipv4Addr::LOCALHOST), ipv6: None };
+    let base = nfd();
+    for (ms, n) in [(150u64, 10), (0, 10)] {
+        let t = Instant::now();
+        let mut last = String::new();
+        for _ in 0..n { last = match sys::connect_via(&lo, a, Duration::from_millis(ms)) { Ok(_) => "OK".into(), Err(e) => format!("ERR kind={:?} os={:?}", e.kind(), e.raw_os_error()) }; }
+        println!("timeout={ms}ms x{n}: ultimo={last} durata_totale={:?} fd delta={}", t.elapsed(), nfd() as isize - base as isize);
+    }
+}
+
+===== h/t.py =====
+import socket, subprocess, sys
+l = socket.socket(); l.bind(("127.0.0.1", 0)); l.listen(0)
+port = l.getsockname()[1]
+fill = []
+for _ in range(3):
+    c = socket.socket(); c.setblocking(False)
+    try: c.connect(("127.0.0.1", port))
+    except BlockingIOError: pass
+    fill.append(c)
+import time; time.sleep(0.3)
+sys.exit(subprocess.call([sys.argv[1], str(port)]))
+
+===== h/sys_h.rs = cat /home/user/nakama/core/src/sys.rs h/extra.rs =====

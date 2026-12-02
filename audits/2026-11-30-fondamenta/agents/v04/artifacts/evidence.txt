@@ -1,0 +1,24 @@
+# Evidenza verificatore v04 — fingerprint core/src/engine.rs:connect:client-target-health-poisoning
+Bersaglio: /home/user/nakama @ 673965e, copia di core/ nello scratch con il solo file aggiunto tests/v04_health.rs (sorgente del motore non modificato).
+Comando:
+  /root/security-audit-skill/nakama/run-1/sandbox.sh <scratch> bash -c 'python3 mute.py & sleep 1; cd core && cargo test --offline --locked --test v04_health -- --nocapture --test-threads=1'
+Input:
+  - mute.py: listener 10.99.0.1:19409 con backlog 0 e coda piena (SYN scartati = bersaglio muto nella sottorete della linea "lo").
+  - Motore reale con due linee: lo (10.99.0.1/24) e b (10.0.2.2/24); sticky banca.it -> lo; connect_timeout predefinito (4 s).
+  - Vero ingresso del proxy (proxy::serve su 127.0.0.1): richieste "CONNECT 10.99.0.1:19409 HTTP/1.1".
+  - Controllo negativo: "CONNECT 10.99.0.1:19499" (porta chiusa, ConnectionRefused).
+  - Mantenimento: le sonde riuscite sono SIMULATE con health.record(Some(20.0)) ogni 2 s (le sonde vere puntano a IP pubblici, irraggiungibili nella sandbox).
+Output:
+PRIMA: lo.is_up=true lo.perdita=0% lo.peso=0.667 | b.is_up=true b.peso=0.667 | candidati(8.8.8.8)=["lo", "b"] | sticky banca.it -> Some("lo")
+controllo porta chiusa: HTTP/1.1 502 Bad Gateway   (x5)
+DOPO 5 RIFIUTI: lo.is_up=true lo.perdita=0% lo.peso=0.667 | b.is_up=true b.peso=0.667 | candidati(8.8.8.8)=["lo", "b"] | sticky banca.it -> Some("lo")
+CONNECT bersaglio muto: HTTP/1.1 504 Gateway Timeout (dopo 4.0s)   (x3, contemporanei)
+DOPO 3 TIMEOUT: lo.is_up=false lo.perdita=100% lo.peso=0.033 | b.is_up=true b.peso=0.667 | candidati(8.8.8.8)=["b"] | sticky banca.it -> Some("b")
+DOPO 1 SONDA OK (simulata): lo.is_up=true lo.perdita=75% lo.peso=0.227 | b.is_up=true b.peso=0.667 | candidati(8.8.8.8)=["b", "lo"] | sticky banca.it -> Some("lo")
+MANTENIMENTO n=6 client, sonde ok simulate ogni 2 s, 16 s: lo giu' nel 33% dei campioni; banca.it instradata su b nel 33% dei campioni
+MANTENIMENTO n=32 client, sonde ok simulate ogni 2 s, 16 s: lo giu' nel 87% dei campioni; banca.it instradata su b nel 87% dei campioni
+FINE n=32: lo.is_up=true lo.perdita=90% lo.peso=0.091 | b.is_up=true b.peso=0.667
+b.is_up=true (mai toccata)
+test result: ok. 1 passed; 0 failed; finished in 55.27s
+
+Limiti: non osservati in esecuzione il percorso browser/PAC (macOS), la risoluzione di un nome verso un indirizzo privato, le sonde reali. Harness: core/tests/v04_health.rs e mute.py nello scratch.

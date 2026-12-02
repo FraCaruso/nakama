@@ -1,0 +1,37 @@
+Agente h5-app — controlli locali limitati (commit 673965e). Sandbox: netns senza rete esterna, ambiente vuoto,
+sola lettura tranne lo scratch, limiti del sandbox.sh. Sorgenti degli harness: harness.txt.
+
+Comando (unico):
+  /root/security-audit-skill/nakama/run-1/sandbox.sh <scratch> bash <scratch>/h/run.sh <scratch>
+  (run.sh: cargo build --offline --locked di core/, poi i due controlli sotto)
+
+== Controllo A — porta di controllo 127.0.0.1:1081 occupata da un altro processo prima del motore ==
+Input: h/squat.py ascolta su 127.0.0.1:1081 e risponde 200 a /status e /proxy.pac; poi `nakama run` (motore vero).
+Output osservato:
+  squatter in ascolto su 127.0.0.1:1081
+  errore: Address already in use (os error 98)
+  codice di uscita del motore: 1
+  GET /proxy.pac ->
+  function FindProxyForURL(url, host) { return "PROXY 127.0.0.1:9999"; }
+  GET /status ->
+  {"version": "finto", "origin": "x", "proxy": "127.0.0.1:9999", "mode": "sticky", "history_len": 0, "lines_in_use": 1, "down_mbps": 1, "up_mbps": 1, "lines": []}
+Stabilito: il motore vero esce (codice 1) e l'URL fisso del PAC viene servito dal processo che ha occupato la porta;
+il JSON finto ha tutti i campi richiesti da EngineStatus (Models.swift). NON stabilito qui: comportamento dell'app Swift
+e del sistema macOS (solo sorgente).
+
+== Controllo B — MODELLO del quoting di SystemProxy.shellQuote + /bin/sh ==
+Input: nome del servizio = x'<U+0301>; echo INIETTATO uid=$(id -u); : '<U+0301>
+Output osservato:
+  --- letterale
+  comando: "printf 'arg=[%s]\\n' 'x'\\''\u0301; echo INIETTATO uid=$(id -u); : '\\''\u0301'"
+  stdout: "arg=[x'\u0301; echo INIETTATO uid=$(id -u); : '\u0301]\n"
+  rc: 0
+  --- grafemi
+  comando: "printf 'arg=[%s]\\n' 'x'\u0301; echo INIETTATO uid=$(id -u); : '\u0301'"
+  stdout: 'arg=[x\u0301]\nINIETTATO uid=0\n'
+  rc: 0
+Stabilito: se la sostituzione di "'" NON tocca un apostrofo seguito da un segno combinante (semantica per grafemi /
+ricerca non letterale), /bin/sh — che lavora sui byte — chiude l'apice ed esegue il comando inserito; con sostituzione
+letterale il quoting regge. (uid=0 e' l'utente fittizio del sandbox, non un privilegio ottenuto.)
+NON stabilito qui: quale delle due semantiche applica String.replacingOccurrences(of:with:) di Foundation su macOS
+(niente Swift/macOS su questo host): e' il fatto decisivo da verificare.

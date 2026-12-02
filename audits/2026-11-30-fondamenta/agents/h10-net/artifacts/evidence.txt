@@ -1,0 +1,19 @@
+== h10-net: scelta della linea con maschera IPv4 larga (Iface::contains + Engine::candidates) ==
+Commit: 673965e. Copia di core/ nello scratch + test d'integrazione tests/h10.rs (sorgente in harness.txt).
+Comando (dentro la sandbox, senza rete, ambiente vuoto):
+  sandbox.sh <scratch> bash -c "cd <scratch>/core && cargo test --offline --locked --test h10 -- --nocapture"
+Ingresso: en5 = 192.168.1.20/24 (fidata, peak_down 1000); en0 = 10.0.0.5 maschera 128.0.0.0.
+Uscita minima:
+A  /1, dest 93.184.216.34 (in 0/1)      -> ["en0"]
+A2 /1, dest 151.101.1.1 (fuori da 0/1)  -> ["en5", "en0"]
+B  en0 is_up=false dest 93.184.216.34      -> ["en0"]
+B2 en0 is_up=false dest 151.101.1.1     -> ["en5"]
+C  sticky banca.it->en5, dest 93.184.216.34 -> ["en0"]
+D  en0 disattivata, dest 93.184.216.34  -> ["en5"]
+E  controllo /24, dest 93.184.216.34    -> ["en5", "en0"]
+F  en0=142.250.0.9/15, dest 142.251.209.14 -> ["en0"]
+G  maschera 0.0.0.1 contiene 8.8.8.9? true  8.8.8.8? false
+test h10_wide_mask ... ok
+test result: ok. 1 passed; 0 failed
+Lettura: la scorciatoia di sottorete ignora salute, pesi, memoria "sticky" e failover (A, B, C, F)
+ma viene DOPO il filtro usable(): una linea disattivata dall'utente non e' mai scelta (D).

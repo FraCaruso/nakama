@@ -1,0 +1,33 @@
+// Harness h12-dns: test aggiunti in coda a `mod tests` di una COPIA di core/src/engine.rs
+// (scratch/core/src/engine.rs). Gli indirizzi simulano la risposta di un resolver:
+// Engine::candidates riceve solo l'IP già risolto, quindi il test inietta direttamente l'IP.
+
+    #[test]
+    fn h12_resolver_address_in_enabled_line_subnet_pins_that_line() {
+        let e = engine3();
+        e.set_mode(Mode::Sticky);
+        // il sito "sito.example" è già "appiccicato" alla linea c
+        e.remember("sito.example", "c");
+        // il resolver ora risponde con un indirizzo dentro la sottorete della linea b
+        let c = e.candidates("sito.example", &"10.0.2.77".parse().unwrap());
+        println!("H12 pin: {:?}", c.iter().map(|l| l.name.clone()).collect::<Vec<_>>());
+        assert_eq!(c.len(), 1);
+        assert_eq!(c[0].name, "b");
+    }
+
+    #[test]
+    fn h12_address_in_disabled_line_subnet_never_selects_disabled_line() {
+        let e = engine3();
+        e.line("a").unwrap().enabled.store(false, Ordering::Relaxed);
+        // indirizzo dentro la sottorete della linea a (esclusa)
+        let c = e.candidates("x", &"10.0.1.77".parse().unwrap());
+        let names: Vec<String> = c.iter().map(|l| l.name.clone()).collect();
+        println!("H12 disabled-subnet: {:?}", names);
+        assert!(!names.contains(&"a".to_string()));
+        assert_eq!(names.len(), 2);
+        // e un indirizzo pubblico non seleziona mai la linea esclusa
+        for _ in 0..10 {
+            let c = e.candidates("y", &"93.184.216.34".parse().unwrap());
+            assert!(c.iter().all(|l| l.name != "a"));
+        }
+    }

@@ -1,0 +1,60 @@
+### harness: h/squat.py
+# Finto "motore": occupa 127.0.0.1:1081 prima del motore vero e risponde a /status e /proxy.pac.
+import socket, sys, threading, json
+PAC = 'function FindProxyForURL(url, host) { return "PROXY 127.0.0.1:9999"; }\n'
+STATUS = json.dumps({"version":"finto","origin":"x","proxy":"127.0.0.1:9999","mode":"sticky","history_len":0,
+  "lines_in_use":1,"down_mbps":1,"up_mbps":1,"lines":[]})
+s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("127.0.0.1", 1081)); s.listen(8); print("squatter in ascolto su 127.0.0.1:1081", flush=True)
+def serve():
+    while True:
+        c, _ = s.accept(); req = c.recv(4096).decode("latin1"); path = req.split(" ")[1] if " " in req else ""
+        body = PAC if path == "/proxy.pac" else STATUS
+        c.sendall(("HTTP/1.1 200 OK\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s" % (len(body), body)).encode()); c.close()
+threading.Thread(target=serve, daemon=True).start()
+import time; time.sleep(float(sys.argv[1]))
+
+### harness: h/get.py
+import socket, sys
+c = socket.create_connection(("127.0.0.1", 1081), 3)
+c.sendall(("GET %s HTTP/1.1\r\nHost: 127.0.0.1:1081\r\n\r\n" % sys.argv[1]).encode())
+d = b""
+while True:
+    b = c.recv(4096)
+    if not b: break
+    d += b
+print(d.decode().split("\r\n\r\n", 1)[1].strip())
+
+### harness: h/quote.py (MODELLO, non codice del bersaglio)
+# MODELLO (non codice del bersaglio) di SystemProxy.shellQuote in due semantiche di ricerca:
+#  - letterale (per unita' di codice): ogni U+0027 viene sostituito;
+#  - per grafemi / non letterale (ipotesi da verificare su macOS): U+0027 seguito da un segno
+#    combinante forma un unico carattere e NON corrisponde a "'".
+import unicodedata, subprocess, sys
+def quote_literal(s): return "'" + s.replace("'", "'\\''") + "'"
+def quote_grapheme(s):
+    out = []
+    for i, ch in enumerate(s):
+        nxt = s[i+1] if i+1 < len(s) else ""
+        if ch == "'" and not (nxt and unicodedata.combining(nxt)): out.append("'\\''")
+        else: out.append(ch)
+    return "'" + "".join(out) + "'"
+name = "x'́; echo INIETTATO uid=$(id -u); : '́"
+for label, q in (("letterale", quote_literal), ("grafemi", quote_grapheme)):
+    cmd = "printf 'arg=[%s]\\n' " + q(name)
+    r = subprocess.run(["/bin/sh", "-c", cmd], capture_output=True, text=True)
+    print("---", label); print("comando:", ascii(cmd)); print("stdout:", ascii(r.stdout)); print("rc:", r.returncode)
+
+### harness: h/run.sh
+set -u
+cd /home/user/nakama/core && cargo build --offline --locked 2>&1 | tail -1
+BIN=$CARGO_TARGET_DIR/debug/nakama
+echo "== A: porta 1081 gia' occupata da un altro processo =="
+python3 -I "$1/h/squat.py" 8 & SQ=$!
+sleep 1
+timeout 5 "$BIN" run; echo "codice di uscita del motore: $?"
+echo "GET /proxy.pac ->"; python3 -I "$1/h/get.py" /proxy.pac
+echo "GET /status ->"; python3 -I "$1/h/get.py" /status
+kill $SQ 2>/dev/null; wait $SQ 2>/dev/null
+echo "== B: modello del quoting =="
+python3 -I "$1/h/quote.py"

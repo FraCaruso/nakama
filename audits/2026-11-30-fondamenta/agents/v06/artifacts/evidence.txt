@@ -1,0 +1,42 @@
+# v06 — riproduzione indipendente (Linux, sandbox, NAKAMA_INCLUDE=lo, alias lo:1 10.99.0.1)
+# comando: sandbox.sh <scratch> <scratch>/run.sh
+## run.sh
+#!/bin/bash
+cd /home/user/nakama/core && cargo build --offline --locked 2>&1 | tail -2
+BIN=$(find "$CARGO_TARGET_DIR" -maxdepth 2 -name 'nakama*' -type f -perm -u+x | head -1)
+echo "bin=$BIN"
+python3 - <<'PY' &
+import socket
+s=socket.socket(); s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); s.bind(("0.0.0.0",18090)); s.listen(5)
+for _ in range(2):
+    c,a=s.accept(); c.recv(1000); c.sendall(b"HTTP/1.0 200 OK\r\n\r\nDUMMY-LOCAL-SERVICE peer=%s\n"%a[0].encode()); c.close()
+PY
+NAKAMA_INCLUDE=lo "$BIN" run >"$OLDPWD/engine.log" 2>&1 &
+E=$!
+sleep 3
+python3 - <<'PY'
+import socket
+def connect(t):
+    s=socket.create_connection(("127.0.0.1",1080),timeout=15)
+    s.sendall(("CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n"%(t,t)).encode())
+    r=s.recv(200); print("CONNECT",t,"->",r.split(b"\r\n")[0].decode())
+    if b" 200 " in r:
+        s.sendall(b"GET / HTTP/1.0\r\n\r\n"); print("   body:",s.recv(500).decode().replace("\r\n"," | "))
+    s.close()
+for t in ["127.0.0.1:18090","10.99.0.1:18090","10.99.0.1:1081"]:
+    try: connect(t)
+    except Exception as e: print("CONNECT",t,"ERR",e)
+PY
+kill $E; kill %1 2>/dev/null
+## output
+   Compiling nakama v0.0.0 (/home/user/nakama/core)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.21s
+bin=/root/security-audit-skill/nakama/run-1/agents/v06/scratch/target/debug/nakama
+CONNECT 127.0.0.1:18090 -> HTTP/1.1 403 Forbidden
+CONNECT 10.99.0.1:18090 -> HTTP/1.1 200 Connection Established
+   body: HTTP/1.0 200 OK |  | DUMMY-LOCAL-SERVICE peer=10.99.0.1
+
+CONNECT 10.99.0.1:1081 -> HTTP/1.1 502 Bad Gateway
+## engine.log
+nakama 0.0.0: proxy su 127.0.0.1:1080 (SOCKS5 + HTTP), controllo su http://127.0.0.1:1081
+## nota: dimostra solo l'assenza del controllo sugli indirizzi propri; il client è lo stesso host (nessun confine attraversato), nessun fatto macOS osservato.

@@ -1,0 +1,62 @@
+# h4-unsafe — verifiche locali (host x86_64 Linux glibc, rustc 1.97.0, commit 673965e)
+# Sandbox: sandbox.sh (netns isolato, ambiente vuoto, FS in sola lettura tranne scratch, cpu 600 s / 4 GiB / 512 proc / 900 s)
+# Il sorgente sotto esame è una copia byte-per-byte di core/src/sys.rs con in coda la sola funzione abi_dump() (vedi harness.txt).
+
+## Verifica 1+2 — ABI (C reale vs dichiarazioni Rust), percorsi di connect_via, getifaddrs sotto valgrind
+$ sandbox.sh <scratch> bash h/run.sh
+== ABI C (glibc, x86_64) ==
+AF_INET=2 AF_INET6=10 SOCK_STREAM=1 SOCK_FLAGS=524288 SOL_SOCKET=1 SO_ERROR=4 SO_BINDTODEVICE=25 F_GETFL=3 F_SETFL=4 O_NONBLOCK=2048 EINPROGRESS=115 EPERM=1 IFF_UP=1 IFF_LOOPBACK=8 IFF_RUNNING=64 POLLOUT=4
+sizeof socklen_t=4 nfds_t=8
+sockaddr size=16 align=2 sa_family@0 sa_data@2
+sockaddr_in size=16 align=4 sin_family@0 sin_port@2 sin_addr@4
+sockaddr_in6 size=28 align=4 sin6_family@0 sin6_port@2 sin6_flowinfo@4 sin6_addr@8 sin6_scope_id@24
+ifaddrs size=56 align=8 ifa_next@0 ifa_name@8 ifa_flags@16 ifa_addr@24 ifa_netmask@32 ifa_dstaddr@40 ifa_data@48
+pollfd size=8 align=4 fd@0 events@4 revents@6
+== ABI Rust (core/src/sys.rs) ==
+AF_INET=2 AF_INET6=10 SOCK_STREAM=1 SOCK_FLAGS=524288 SOL_SOCKET=1 SO_ERROR=4 SO_BINDTODEVICE=25 F_GETFL=3 F_SETFL=4 O_NONBLOCK=2048 EINPROGRESS=115 EPERM=1 IFF_UP=1 IFF_LOOPBACK=8 IFF_RUNNING=64 POLLOUT=4
+sizeof socklen_t=4 nfds_t=8
+sockaddr size=16 align=2 sa_family@0 sa_data@2
+sockaddr_in size=16 align=2 sin_family@0 sin_port@2 sin_addr@4
+sockaddr_in6 size=28 align=4 sin6_family@0 sin6_port@2 sin6_flowinfo@4 sin6_addr@8 sin6_scope_id@24
+ifaddrs size=56 align=8 ifa_next@0 ifa_name@8 ifa_flags@16 ifa_addr@24 ifa_netmask@32 ifa_dstaddr@40 ifa_data@48
+pollfd size=8 align=4 fd@0 events@4 revents@6
+DIFF ABI:
+4c4
+< sockaddr_in size=16 align=4 sin_family@0 sin_port@2 sin_addr@4
+---
+> sockaddr_in size=16 align=2 sin_family@0 sin_port@2 sin_addr@4
+== runtime ==
+ifaddr lo flags=0x10049 127.0.0.1 mask=Some(255.0.0.0) idx=1
+ifaddr lo:1 flags=0x10049 10.99.0.1 mask=Some(255.255.255.0) idx=1
+interface_index("")=0 ("nope0")=0 (con NUL)=0
+fd aperti iniziali=5
+ok-v4-lo: OK locale=127.0.0.1:41954 peer=127.0.0.1:36809 nonblocking_rimosso=true
+ok-v4-lo: fd aperti dopo 50 giri=5 (delta 0)
+rifiutata: ERR kind=ConnectionRefused os=Some(111)
+rifiutata: fd aperti dopo 50 giri=5 (delta 0)
+buco-nero-timeout: ERR kind=ConnectionRefused os=Some(111)
+buco-nero-timeout: fd aperti dopo 50 giri=5 (delta 0)
+timeout-zero: ERR kind=ConnectionRefused os=Some(111)
+timeout-zero: fd aperti dopo 50 giri=5 (delta 0)
+iface-inesistente: ERR kind=Uncategorized os=Some(19)
+iface-inesistente: fd aperti dopo 50 giri=5 (delta 0)
+nome-con-NUL: ERR kind=InvalidInput os=None
+nome-con-NUL: fd aperti dopo 50 giri=5 (delta 0)
+nome-vuoto: OK locale=127.0.0.1:42488 peer=127.0.0.1:36809 nonblocking_rimosso=true
+nome-vuoto: fd aperti dopo 50 giri=5 (delta 0)
+nome-lungo: ERR kind=Uncategorized os=Some(19)
+nome-lungo: fd aperti dopo 50 giri=5 (delta 0)
+== valgrind ==
+exit valgrind=0
+interface_index("")=0 ("nope0")=0 (con NUL)=0
+rifiutata: ERR kind=ConnectionRefused os=Some(111)
+buco-nero-timeout: ERR kind=ConnectionRefused os=Some(111)
+timeout-zero: ERR kind=ConnectionRefused os=Some(111)
+iface-inesistente: ERR kind=Uncategorized os=Some(19)
+(valgrind memcheck -q --error-exitcode=9 --leak-check=full --track-fds=yes: exit 0, nessun errore né perdita segnalata su stderr; 201 chiamate a interface_addresses e 50 giri per caso di connect_via)
+
+## Verifica 3 — ramo di timeout di connect_via (poll == 0) e chiusura del descrittore
+$ sandbox.sh <scratch> bash h/run2.sh
+== timeout (listener con backlog 0 saturato, SYN scartati) ==
+timeout=150ms x10: ultimo=ERR kind=TimedOut os=None durata_totale=1.503387263s fd delta=0
+timeout=0ms x10: ultimo=ERR kind=TimedOut os=None durata_totale=11.56837ms fd delta=0

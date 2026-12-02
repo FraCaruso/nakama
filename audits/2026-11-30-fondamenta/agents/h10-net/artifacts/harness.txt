@@ -1,0 +1,48 @@
+// Harness h10-net: scelta della linea con maschera IPv4 molto larga assegnata da una rete.
+use nakama::engine::{Engine, Mode};
+use nakama::interfaces::{Iface, LineKind};
+use std::net::{IpAddr, Ipv4Addr};
+use std::sync::atomic::Ordering;
+
+fn iface(name: &str, ip: [u8; 4], mask: [u8; 4]) -> Iface {
+    Iface { name: name.into(), label: name.into(), kind: LineKind::Other, index: 0,
+        ipv4: Some(Ipv4Addr::from(ip)), ipv4_mask: Some(Ipv4Addr::from(mask)), ipv6: None }
+}
+fn names(e: &Engine, key: &str, d: &str) -> Vec<String> {
+    let d: IpAddr = d.parse().unwrap();
+    e.candidates(key, &d).iter().map(|l| l.name.clone()).collect()
+}
+
+#[test]
+fn h10_wide_mask() {
+    // en5 = linea fidata (/24); en0 = linea "ostile" con 10.0.0.5 e maschera 128.0.0.0 (/1).
+    let e = Engine::new();
+    e.apply(vec![iface("en5", [192,168,1,20], [255,255,255,0]), iface("en0", [10,0,0,5], [128,0,0,0])]);
+    e.set_mode(Mode::Spread);
+    e.line("en5").unwrap().history.lock().unwrap().peak_down = 1000.0; // en5 molto piu' veloce
+    println!("A  /1, dest 93.184.216.34 (in 0/1)      -> {:?}", names(&e, "x", "93.184.216.34"));
+    println!("A2 /1, dest 151.101.1.1 (fuori da 0/1)  -> {:?}", names(&e, "x", "151.101.1.1"));
+    // en0 segnata giu' (3 sonde fallite): il filtro di salute non si applica.
+    for _ in 0..3 { e.line("en0").unwrap().health.lock().unwrap().record(None); }
+    println!("B  en0 is_up={} dest 93.184.216.34      -> {:?}", e.line("en0").unwrap().is_up(), names(&e, "x", "93.184.216.34"));
+    println!("B2 en0 is_up=false dest 151.101.1.1     -> {:?}", names(&e, "x", "151.101.1.1"));
+    // Modalita' sicura con host gia' fissato sulla linea fidata.
+    e.set_mode(Mode::Sticky);
+    e.remember("banca.it", "en5");
+    println!("C  sticky banca.it->en5, dest 93.184.216.34 -> {:?}", names(&e, "banca.it", "93.184.216.34"));
+    // Interruttore dell'utente: linea disattivata.
+    e.line("en0").unwrap().enabled.store(false, Ordering::Relaxed);
+    println!("D  en0 disattivata, dest 93.184.216.34  -> {:?}", names(&e, "x", "93.184.216.34"));
+    // Confronto: stessa rete con /24.
+    let e2 = Engine::new();
+    e2.apply(vec![iface("en5", [192,168,1,20], [255,255,255,0]), iface("en0", [10,0,0,5], [255,255,255,0])]);
+    e2.set_mode(Mode::Spread);
+    e2.line("en5").unwrap().history.lock().unwrap().peak_down = 1000.0;
+    println!("E  controllo /24, dest 93.184.216.34    -> {:?}", names(&e2, "x", "93.184.216.34"));
+    // Maschera non contigua e indirizzo pubblico mirato.
+    let e3 = Engine::new();
+    e3.apply(vec![iface("en5", [192,168,1,20], [255,255,255,0]), iface("en0", [142,250,0,9], [255,254,0,0])]);
+    println!("F  en0=142.250.0.9/15, dest 142.251.209.14 -> {:?}", names(&e3, "x", "142.251.209.14"));
+    let i = iface("en0", [10,0,0,5], [0,0,0,1]);
+    println!("G  maschera 0.0.0.1 contiene 8.8.8.9? {}  8.8.8.8? {}", i.contains("8.8.8.9".parse().unwrap()), i.contains("8.8.8.8".parse().unwrap()));
+}
